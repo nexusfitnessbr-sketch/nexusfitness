@@ -1,0 +1,354 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'nexusfitnessbr@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isBanned() {
+      return exists(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.banned == true;
+    }
+
+    function passesChatCooldown() {
+      return !exists(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)) ||
+        !('lastMessageAt' in get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data) ||
+        request.time >= get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.lastMessageAt + duration.value(3, 's');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'banned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'banned', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.role in ['member', 'admin']
+        && data.banned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'banned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'banned', 'lastMessageAt', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.role in ['member', 'admin']
+        && data.banned is bool
+        && (!('lastMessageAt' in data) || data.lastMessageAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.uid is string && data.uid == adminId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['authorId', 'authorName', 'authorRole', 'text', 'createdAt'])
+        && data.keys().hasOnly(['authorId', 'authorName', 'authorPhoto', 'authorRole', 'text', 'createdAt'])
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && (!('authorPhoto' in data) || (data.authorPhoto is string && data.authorPhoto.size() <= 500))
+        && data.authorRole in ['member', 'admin']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOfficialPost(data) {
+      return data.keys().hasAll(['title', 'content', 'tag', 'imageUrls', 'storagePaths', 'authorId', 'authorName', 'isOfficial', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'content', 'tag', 'imageUrls', 'storagePaths', 'authorId', 'authorName', 'authorPhoto', 'isOfficial', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.content is string && data.content.size() >= 5 && data.content.size() <= 4000
+        && data.tag is string && data.tag.size() >= 2 && data.tag.size() <= 60
+        && data.imageUrls is list && data.imageUrls.size() <= 6
+        && (data.imageUrls.size() == 0 || data.imageUrls[0] is string)
+        && data.storagePaths is list && data.storagePaths.size() <= 6
+        && (data.storagePaths.size() == 0 || data.storagePaths[0] is string)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && (!('authorPhoto' in data) || (data.authorPhoto is string && data.authorPhoto.size() <= 500))
+        && data.isOfficial == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['slug', 'name', 'isDefault', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['slug', 'name', 'description', 'isDefault', 'order', 'createdAt', 'updatedAt'])
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && data.isDefault is bool
+        && data.order is int && data.order >= 0 && data.order <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVideo(data) {
+      return data.keys().hasAll(['youtubeId', 'title', 'description', 'thumbnailUrl', 'channelId', 'channelTitle', 'publishedAt', 'videoUrl', 'categories', 'aiClassified', 'manualOverride', 'updatedAt'])
+        && data.keys().hasOnly(['youtubeId', 'title', 'description', 'thumbnailUrl', 'channelId', 'channelTitle', 'publishedAt', 'videoUrl', 'categories', 'aiClassified', 'manualOverride', 'updatedAt'])
+        && data.youtubeId is string && data.youtubeId.size() >= 3 && data.youtubeId.size() <= 32 && isValidId(data.youtubeId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.description is string && data.description.size() <= 1200
+        && data.thumbnailUrl is string && data.thumbnailUrl.size() >= 8 && data.thumbnailUrl.size() <= 500
+        && data.channelId is string && data.channelId.size() >= 3 && data.channelId.size() <= 64
+        && data.channelTitle is string && data.channelTitle.size() >= 1 && data.channelTitle.size() <= 120
+        && data.publishedAt is string && data.publishedAt.size() <= 40
+        && data.videoUrl is string && data.videoUrl.size() >= 10 && data.videoUrl.size() <= 300
+        && data.categories is list && data.categories.size() <= 15
+        && (data.categories.size() == 0 || data.categories[0] is string)
+        && data.aiClassified is bool
+        && data.manualOverride is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNews(data) {
+      return data.keys().hasAll(['title', 'summary', 'sourceName', 'sourceUrl', 'category', 'publishedAt', 'urlHash', 'fetchedAt'])
+        && data.keys().hasOnly(['title', 'summary', 'sourceName', 'sourceUrl', 'imageUrl', 'category', 'publishedAt', 'urlHash', 'fetchedAt'])
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 240
+        && data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 600
+        && data.sourceName in ['G1', 'CNN Brasil']
+        && data.sourceUrl is string && data.sourceUrl.size() >= 12 && data.sourceUrl.size() <= 600
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 600))
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 80
+        && data.publishedAt is string && data.publishedAt.size() <= 40
+        && data.urlHash is string && data.urlHash.size() >= 6 && data.urlHash.size() <= 128 && isValidId(data.urlHash)
+        && data.fetchedAt is timestamp;
+    }
+
+    function isValidConfig(data) {
+      return data.keys().hasAll(['status', 'updatedAt'])
+        && data.keys().hasOnly(['channelId', 'channelName', 'status', 'lastError', 'lastSyncedAt', 'updatedAt'])
+        && (!('channelId' in data) || (data.channelId is string && data.channelId.size() <= 64))
+        && (!('channelName' in data) || (data.channelName is string && data.channelName.size() <= 120))
+        && data.status in ['active', 'unconfigured', 'error']
+        && (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 300))
+        && (!('lastSyncedAt' in data) || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 40))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncLog(data) {
+      return data.keys().hasAll(['type', 'status', 'message', 'itemCount', 'createdAt'])
+        && data.keys().hasOnly(['type', 'status', 'message', 'itemCount', 'actorEmail', 'createdAt'])
+        && data.type in ['youtube', 'news', 'ai', 'admin', 'official_channel', 'votd']
+        && data.status in ['success', 'error']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
+        && data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 1000
+        && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 254))
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().banned == false
+        && (incoming().role == 'member' || isAdmin());
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /publicProfiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().banned == false
+        && (incoming().role == 'member' || isAdmin());
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'lastMessageAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(adminId)
+        && isValidAdminRecord(incoming(), adminId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    match /chatMessages/{messageId} {
+      allow get: if isValidId(messageId);
+      allow list: if true;
+      allow create: if isVerified()
+        && isValidId(messageId)
+        && isValidChatMessage(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && (incoming().authorRole == 'member' || isAdmin())
+        && !isBanned()
+        && (isAdmin() || passesChatCooldown());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    match /officialPosts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(postId)
+        && isValidOfficialPost(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(postId)
+        && isValidOfficialPost(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(postId);
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    match /videos/{videoId} {
+      allow get: if isValidId(videoId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(videoId)
+        && isValidVideo(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(videoId)
+        && isValidVideo(incoming())
+        && incoming().youtubeId == existing().youtubeId
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(videoId);
+    }
+
+    match /news/{newsId} {
+      allow get: if isValidId(newsId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(newsId)
+        && isValidNews(incoming())
+        && incoming().fetchedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(newsId)
+        && isValidNews(incoming())
+        && incoming().fetchedAt == request.time;
+      allow delete: if isAdmin() && isValidId(newsId);
+    }
+
+    match /config/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(configId)
+        && isValidConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(configId)
+        && isValidConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /syncLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidSyncLog(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+  }
+}
