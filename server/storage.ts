@@ -1,20 +1,19 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
   detectImageMagicBytes,
   MAX_OFFICIAL_IMAGE_BYTES,
   MAX_OFFICIAL_IMAGES_PER_POST,
-} from '../src/utils/nexusLogic.ts';
+} from '../src/utils/nexusLogic.js';
 
 export const OFFICIAL_STORAGE_BUCKET =
   process.env.SUPABASE_STORAGE_BUCKET?.trim() || 'nexusfit-community-posts';
 
-const LOCAL_BUCKET_ROOT = path.resolve(
-  process.cwd(),
-  'storage',
-  OFFICIAL_STORAGE_BUCKET
-);
+const LOCAL_BUCKET_ROOT = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'nexusfit-storage', OFFICIAL_STORAGE_BUCKET)
+  : path.resolve(process.cwd(), 'storage', OFFICIAL_STORAGE_BUCKET);
 
 export interface UploadedOfficialMedia {
   imageUrl: string;

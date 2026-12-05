@@ -115,9 +115,17 @@ function NexusFitContent() {
     setVotdLoading(true);
     try {
       const res = await fetch('/api/votd');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const data = (await res.json()) as VerseOfTheDayState;
         setVotd(data);
+      } else {
+        setVotd({
+          available: false,
+          item: null,
+          isStale: true,
+          statusNote: 'Não foi possível carregar o versículo do dia neste momento.',
+        });
       }
     } catch {
       setVotd({
@@ -218,7 +226,8 @@ function NexusFitContent() {
       if (activeChannelId) params.set('channelId', activeChannelId);
       params.set('categories', activeCatNames.join(','));
       const ytRes = await fetch(`/api/youtube/videos?${params.toString()}`);
-      if (ytRes.ok) {
+      const ytType = ytRes.headers.get('content-type') || '';
+      if (ytRes.ok && ytType.includes('application/json')) {
         const ytData = (await ytRes.json()) as {
           configured: boolean;
           reason?: string;
@@ -240,7 +249,8 @@ function NexusFitContent() {
 
     try {
       const newsRes = await fetch('/api/news');
-      if (newsRes.ok) {
+      const newsType = newsRes.headers.get('content-type') || '';
+      if (newsRes.ok && newsType.includes('application/json')) {
         const newsData = (await newsRes.json()) as {
           items: NewsArticleItem[];
           lastSyncedAt: string | null;

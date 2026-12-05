@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
   parseBibleGatewayAtomXml,
   type ParsedVotd,
-} from '../src/utils/nexusLogic.ts';
+} from '../src/utils/nexusLogic.js';
 
 export interface VerseOfTheDayResponse {
   available: boolean;
@@ -12,7 +13,9 @@ export interface VerseOfTheDayResponse {
   statusNote?: string;
 }
 
-const VOTD_CACHE_FILE = path.resolve(process.cwd(), 'storage', 'votd-cache.json');
+const VOTD_CACHE_FILE = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'nexusfit-storage', 'votd-cache.json')
+  : path.resolve(process.cwd(), 'storage', 'votd-cache.json');
 const VOTD_URLS = [
   {
     url: 'https://www.biblegateway.com/votd/get/?format=atom&version=NVI-PT',
@@ -72,11 +75,11 @@ async function fetchFromBibleGateway(): Promise<
   for (const endpoint of VOTD_URLS) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const timer = setTimeout(() => controller.abort(), 4500);
       const resp = await fetch(endpoint.url, {
         signal: controller.signal,
         headers: {
-          'User-Agent': 'NEXUSFIT-PalavraDoDia/1.0',
+          'User-Agent': 'Mozilla/5.0 (compatible; NEXUSFIT/1.0; +https://nexusfit.app)',
           Accept: 'application/atom+xml, application/xml, text/xml',
         },
       });

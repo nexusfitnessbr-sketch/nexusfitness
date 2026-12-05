@@ -7,7 +7,7 @@ import {
   isValidExternalHttpUrl,
   NEWS_CATEGORIES,
   slugifyCategory,
-} from '../src/utils/nexusLogic.ts';
+} from '../src/utils/nexusLogic.js';
 
 export interface ServerVideoItem {
   youtubeId: string;
@@ -134,47 +134,98 @@ function extractRssImage(block: string): string {
   return '';
 }
 
-const FITNESS_KEYWORDS = [
+const CORE_FITNESS_KEYWORDS = [
   'musculação',
   'musculacao',
+  'fisiculturismo',
+  'bodybuilding',
+  'mr. olympia',
+  'olympia',
+  'cbum',
+  'ramon dino',
+  'hipertrofia',
+  'massa muscular',
+  'treino de força',
+  'treinamento físico',
+  'treinamento fisico',
+  'atividade física',
+  'atividade fisica',
+  'exercício físico',
+  'exercicio fisico',
+  'exercícios físicos',
+  'exercicios fisicos',
+  'educação física',
+  'educacao fisica',
+  'personal trainer',
+  'suplemento',
+  'suplementação',
+  'suplementacao',
+  'creatina',
+  'whey protein',
+  'whey',
+  'nutrição esportiva',
+  'nutricao esportiva',
+  'fitness',
+  'crossfit',
+  'pilates',
+  'corrida',
+  'maratona',
+  'emagrecimento',
+  'metabolismo',
+];
+
+const SUPPORT_FITNESS_KEYWORDS = [
   'treino',
   'treinamento',
   'academia',
   'academias',
-  'fisiculturismo',
-  'bodybuilding',
-  'olympia',
-  'cbum',
-  'ramon dino',
-  'suplemento',
-  'suplementação',
-  'creatina',
-  'whey',
   'proteína',
   'proteina',
   'nutrição',
   'nutricao',
-  'hipertrofia',
-  'emagrecimento',
-  'atividade física',
-  'atividade fisica',
+  'dieta',
   'exercício',
   'exercicio',
-  'educação física',
-  'educacao fisica',
-  'fitness',
-  'massa muscular',
-  'saúde',
   'bem-estar',
   'atleta',
+  'esporte',
+  'saúde',
+];
+
+const NEGATIVE_NEWS_KEYWORDS = [
+  'incêndio',
+  'incendio',
+  'bombeiros',
+  'homicídio',
+  'homicidio',
+  'assassinato',
+  'crime',
+  'tráfico',
+  'trafico',
+  'vírus',
+  'virus',
+  'mosquito',
+  'dengue',
+  'prisão',
+  'prisao',
 ];
 
 function computeFitnessRelevance(text: string): number {
   const lower = text.toLowerCase();
   let score = 0;
-  for (const kw of FITNESS_KEYWORDS) {
+  for (const kw of CORE_FITNESS_KEYWORDS) {
     if (lower.includes(kw)) {
-      score += kw.length > 8 ? 3 : 2;
+      score += 5;
+    }
+  }
+  for (const kw of SUPPORT_FITNESS_KEYWORDS) {
+    if (lower.includes(kw)) {
+      score += 2;
+    }
+  }
+  for (const neg of NEGATIVE_NEWS_KEYWORDS) {
+    if (lower.includes(neg)) {
+      score -= 6;
     }
   }
   return score;
@@ -187,15 +238,14 @@ interface RawArticleCandidate {
   sourceUrl: string;
   imageUrl: string;
   publishedAt: string;
+  relevanceScore?: number;
 }
 
 async function fetchRssCandidates(): Promise<RawArticleCandidate[]> {
   const feeds: Array<{ url: string; source: 'G1' | 'CNN Brasil' }> = [
     { url: 'https://g1.globo.com/rss/g1/bemestar/', source: 'G1' },
     { url: 'https://g1.globo.com/rss/g1/ciencia-e-saude/', source: 'G1' },
-    { url: 'https://www.cnnbrasil.com.br/saude/feed/', source: 'CNN Brasil' },
-    { url: 'https://www.cnnbrasil.com.br/esportes/feed/', source: 'CNN Brasil' },
-    { url: 'https://www.cnnbrasil.com.br/lifestyle/feed/', source: 'CNN Brasil' },
+    { url: 'https://www.cnnbrasil.com.br/feed/', source: 'CNN Brasil' },
   ];
 
   const results: RawArticleCandidate[] = [];
@@ -205,11 +255,11 @@ async function fetchRssCandidates(): Promise<RawArticleCandidate[]> {
       if (!isAllowedUrlHost(feed.url, ALLOWED_NEWS_HOSTS)) return;
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 3500);
+        const timer = setTimeout(() => controller.abort(), 4000);
         const resp = await fetch(feed.url, {
           signal: controller.signal,
           headers: {
-            'User-Agent': 'NEXUSFIT-NewsBot/1.0 (+https://nexusfit.app)',
+            'User-Agent': 'Mozilla/5.0 (compatible; NEXUSFIT-NewsBot/1.0; +https://nexusfit.app)',
             Accept: 'application/rss+xml, application/xml, text/xml',
           },
         });
@@ -218,7 +268,7 @@ async function fetchRssCandidates(): Promise<RawArticleCandidate[]> {
         const xml = await resp.text();
         const itemMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? [];
 
-        for (const itemXml of itemMatches.slice(0, 15)) {
+        for (const itemXml of itemMatches.slice(0, 60)) {
           const title = extractXmlTag(itemXml, 'title');
           const link = extractXmlTag(itemXml, 'link');
           const pubDateRaw = extractXmlTag(itemXml, 'pubDate');
@@ -227,7 +277,7 @@ async function fetchRssCandidates(): Promise<RawArticleCandidate[]> {
 
           if (!title || !link || !isAllowedUrlHost(link, ALLOWED_NEWS_HOSTS)) continue;
           const score = computeFitnessRelevance(`${title} ${desc}`);
-          if (score < 2) continue;
+          if (score < 4) continue;
 
           const parsedMs = Date.parse(pubDateRaw);
           const publishedAt = Number.isNaN(parsedMs)
@@ -241,6 +291,7 @@ async function fetchRssCandidates(): Promise<RawArticleCandidate[]> {
             sourceUrl: link,
             imageUrl,
             publishedAt,
+            relevanceScore: score,
           });
         }
       } catch {
@@ -249,7 +300,7 @@ async function fetchRssCandidates(): Promise<RawArticleCandidate[]> {
     })
   );
 
-  return results;
+  return results.sort((a, b) => (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0));
 }
 
 async function resolveNewsMetadata(rawUrl: string): Promise<RawArticleCandidate | null> {
@@ -437,7 +488,7 @@ ${JSON.stringify(promptPayload)}`,
           },
         },
       }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3200)),
     ]);
 
     if (!response) return fallbackMap;
@@ -492,11 +543,11 @@ export async function runNewsSyncPipeline(
 }> {
   const rssItems = await fetchRssCandidates();
   let groundedItems: RawArticleCandidate[] = [];
-  if (rssItems.length < 6) {
+  if (rssItems.length < 4) {
     groundedItems = await Promise.race<RawArticleCandidate[]>([
       fetchGeminiGroundedNewsCandidates(),
       new Promise<RawArticleCandidate[]>((resolve) =>
-        setTimeout(() => resolve([]), 5000)
+        setTimeout(() => resolve([]), 2800)
       ),
     ]);
   }
@@ -519,7 +570,7 @@ export async function runNewsSyncPipeline(
     if (seenRawUrls.has(h)) continue;
     seenRawUrls.add(h);
     uniqueRaw.push(item);
-    if (uniqueRaw.length >= 16) break;
+    if (uniqueRaw.length >= 12) break;
   }
 
   const enriched = await summarizeAndCategorizeNews(uniqueRaw);
