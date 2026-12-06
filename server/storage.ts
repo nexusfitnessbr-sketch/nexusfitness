@@ -6,7 +6,7 @@ import {
   detectImageMagicBytes,
   MAX_OFFICIAL_IMAGE_BYTES,
   MAX_OFFICIAL_IMAGES_PER_POST,
-} from '../src/utils/nexusLogic.js';
+} from '../src/utils/nexusLogic';
 
 export const OFFICIAL_STORAGE_BUCKET =
   process.env.SUPABASE_STORAGE_BUCKET?.trim() || 'nexusfit-community-posts';

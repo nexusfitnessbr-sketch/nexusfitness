@@ -7,7 +7,7 @@ import {
   isValidExternalHttpUrl,
   NEWS_CATEGORIES,
   slugifyCategory,
-} from '../src/utils/nexusLogic.js';
+} from '../src/utils/nexusLogic';
 
 export interface ServerVideoItem {
   youtubeId: string;

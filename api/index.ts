@@ -1,5 +1,5 @@
-import express, { type Request, type Response } from 'express';
-import { createApiRouter } from '../server/app.js';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { createApiRouter } from '../server/app';
 
 const app = express();
 app.use(express.json({ limit: '25mb' }));
@@ -20,5 +20,14 @@ app.use((req: Request, _res: Response, next) => {
 const apiRouter = createApiRouter();
 app.use('/api', apiRouter);
 app.use('/', apiRouter);
+
+// Erros dentro das rotas viram JSON 500 em vez de derrubar a função
+// serverless inteira no Vercel (FUNCTION_INVOCATION_FAILED).
+app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  console.error('Erro na API NexusFit:', err);
+  if (!res.headersSent) {
+    res.status(500).json({ error: 'Erro interno no servidor.' });
+  }
+});
 
 export default app;

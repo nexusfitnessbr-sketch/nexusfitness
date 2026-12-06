@@ -9,21 +9,21 @@ import { z } from 'zod';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   NEWS_REFRESH_INTERVAL_MS,
-} from '../src/utils/nexusLogic.js';
+} from '../src/utils/nexusLogic';
 import {
   categorizeVideosWithAI,
   fetchYoutubeChannelVideos,
   runNewsSyncPipeline,
   type ServerNewsItem,
   type ServerSyncRecord,
-} from './integrations.js';
+} from './integrations';
 import {
   deleteOfficialPostMedia,
   getStorageDiagnostics,
   readLocalCommunityMedia,
   uploadOfficialPostImages,
-} from './storage.js';
-import { getDailyBibleVerse } from './votd.js';
+} from './storage';
+import { getDailyBibleVerse } from './votd';
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -61,12 +61,20 @@ function loadFirebaseConfig(): FirebaseAppletConfig | null {
 }
 
 const fbConfig = loadFirebaseConfig();
-if (fbConfig) {
-  if (!getApps().length) {
-    initializeApp({ projectId: fbConfig.projectId });
-  } else {
-    getApp();
+try {
+  if (fbConfig) {
+    if (!getApps().length) {
+      initializeApp({ projectId: fbConfig.projectId });
+    } else {
+      getApp();
+    }
   }
+} catch (err) {
+  // Não derrubar a função serverless inteira se o Firebase Admin não
+  // conseguir inicializar no Vercel (ex.: sem credencial ADC).
+  // Rotas públicas (news, votd, vídeos) não dependem dele; só o
+  // painel admin passa a responder 503/401 até a config ser corrigida.
+  console.error('Firebase Admin não inicializou no servidor:', err);
 }
 
 export interface AuthedRequest extends Request {
@@ -483,5 +491,11 @@ export function createNexusApiApp(): express.Express {
   const app = express();
   app.use(express.json({ limit: '25mb' }));
   app.use('/api', createApiRouter());
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('Erro na API NexusFit:', err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Erro interno no servidor.' });
+    }
+  });
   return app;
 }
