@@ -53,6 +53,18 @@ const ALLOWED_REDIRECT_HOSTS = new Set([
   'vertexaissearch.cloud.google.com',
 ]);
 
+// Filtro de notícias: só entram matérias recentes (30 dias), ordenadas
+// por data e não por pontuação, com no máximo 6 por fonte — antes, uma
+// matéria antiga com pontuação alta (ex.: blog de longevidade do G1,
+// de 2023) passava na frente das recentes, e o G1 dominava a lista
+// porque o feed geral da CNN é quase todo política/economia.
+// O Gemini só é usado como complemento quando o RSS traz poucas
+// matérias recentes (menos de 8).
+const NEWS_MAX_AGE_DAYS = 30;
+const NEWS_MAX_PER_SOURCE = 6;
+const NEWS_MIN_RSS_BEFORE_GEMINI = 8;
+const NEWS_MAX_RSS_ITEMS_PER_FEED = 100;
+
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -268,7 +280,7 @@ async function fetchRssCandidates(): Promise<RawArticleCandidate[]> {
         const xml = await resp.text();
         const itemMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? [];
 
-        for (const itemXml of itemMatches.slice(0, 60)) {
+        for (const itemXml of itemMatches.slice(0, NEWS_MAX_RSS_ITEMS_PER_FEED)) {
           const title = extractXmlTag(itemXml, 'title');
           const link = extractXmlTag(itemXml, 'link');
           const pubDateRaw = extractXmlTag(itemXml, 'pubDate');
@@ -276,10 +288,18 @@ async function fetchRssCandidates(): Promise<RawArticleCandidate[]> {
           const imageUrl = extractRssImage(itemXml);
 
           if (!title || !link || !isAllowedUrlHost(link, ALLOWED_NEWS_HOSTS)) continue;
+
+          const parsedMs = Date.parse(pubDateRaw);
+          if (!Number.isNaN(parsedMs)) {
+            const ageMs = Date.now() - parsedMs;
+            // Descarta matérias com mais de 30 dias e datas futuras absurdas.
+            if (ageMs > NEWS_MAX_AGE_DAYS * 24 * 60 * 60 * 1000 || ageMs < -24 * 60 * 60 * 1000) {
+              continue;
+            }
+          }
           const score = computeFitnessRelevance(`${title} ${desc}`);
           if (score < 4) continue;
 
-          const parsedMs = Date.parse(pubDateRaw);
           const publishedAt = Number.isNaN(parsedMs)
             ? new Date().toISOString()
             : new Date(parsedMs).toISOString();
@@ -300,7 +320,11 @@ async function fetchRssCandidates(): Promise<RawArticleCandidate[]> {
     })
   );
 
-  return results.sort((a, b) => (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0));
+  // Mais recentes primeiro — antes era por pontuação de relevância,
+  // o que deixava matéria antiga e muito pontuada na frente das novas.
+  return results.sort(
+    (a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt)
+  );
 }
 
 async function resolveNewsMetadata(rawUrl: string): Promise<RawArticleCandidate | null> {
@@ -543,7 +567,7 @@ export async function runNewsSyncPipeline(
 }> {
   const rssItems = await fetchRssCandidates();
   let groundedItems: RawArticleCandidate[] = [];
-  if (rssItems.length < 4) {
+  if (rssItems.length < NEWS_MIN_RSS_BEFORE_GEMINI) {
     groundedItems = await Promise.race<RawArticleCandidate[]>([
       fetchGeminiGroundedNewsCandidates(),
       new Promise<RawArticleCandidate[]>((resolve) =>
@@ -562,13 +586,19 @@ export async function runNewsSyncPipeline(
     };
   }
 
-  // Deduplicate raw URLs before summarizing to save tokens
+  // Deduplicate raw URLs before summarizing to save tokens, com no
+  // máximo 6 matérias por fonte para o G1 não dominar a lista e a
+  // CNN ter chance de aparecer quando tiver matéria fitness recente.
   const seenRawUrls = new Set<string>();
+  const perSourceCount = new Map<string, number>();
   const uniqueRaw: RawArticleCandidate[] = [];
   for (const item of combinedRaw) {
     const h = hashUrl(item.sourceUrl);
     if (seenRawUrls.has(h)) continue;
+    const sourceCount = perSourceCount.get(item.sourceName) ?? 0;
+    if (sourceCount >= NEWS_MAX_PER_SOURCE) continue;
     seenRawUrls.add(h);
+    perSourceCount.set(item.sourceName, sourceCount + 1);
     uniqueRaw.push(item);
     if (uniqueRaw.length >= 12) break;
   }
@@ -576,9 +606,14 @@ export async function runNewsSyncPipeline(
   const enriched = await summarizeAndCategorizeNews(uniqueRaw);
   const existingHashes = new Set(existingNews.map((n) => n.urlHash));
   const merged = deduplicateNewsItems(existingNews, enriched, 10);
-  const newCount = merged.filter((item) => !existingHashes.has(item.urlHash)).length;
+  // Não deixa matéria antiga já em cache voltar para a lista.
+  const maxAgeMs = NEWS_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+  const freshMerged = merged.filter(
+    (item) => Date.now() - Date.parse(item.publishedAt) <= maxAgeMs
+  );
+  const newCount = freshMerged.filter((item) => !existingHashes.has(item.urlHash)).length;
 
-  return { items: merged, newCount };
+  return { items: freshMerged, newCount };
 }
 
 export async function categorizeVideosWithAI(
