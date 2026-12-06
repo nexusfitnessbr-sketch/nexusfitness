@@ -3,8 +3,6 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 import { z } from 'zod';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
@@ -61,20 +59,32 @@ function loadFirebaseConfig(): FirebaseAppletConfig | null {
 }
 
 const fbConfig = loadFirebaseConfig();
-try {
-  if (fbConfig) {
-    if (!getApps().length) {
-      initializeApp({ projectId: fbConfig.projectId });
-    } else {
-      getApp();
+
+// firebase-admin NÃO é importado no topo do arquivo de propósito:
+// ele depende de jwks-rsa, que faz require() de um módulo ESM (jose),
+// e isso derruba a função no Node do Vercel com ERR_REQUIRE_ESM
+// antes mesmo de qualquer rota responder. Ele só é carregado sob
+// demanda, dentro de requireAdmin(), e as rotas públicas (news, votd,
+// vídeos, health) nunca o carregam.
+let firebaseAdminReady = false;
+let firebaseAdminFailed = false;
+
+async function ensureFirebaseAdmin(): Promise<boolean> {
+  if (!fbConfig) return false;
+  if (firebaseAdminReady) return true;
+  if (firebaseAdminFailed) return false;
+  try {
+    const adminApp = await import('firebase-admin/app');
+    if (!adminApp.getApps().length) {
+      adminApp.initializeApp({ projectId: fbConfig.projectId });
     }
+    firebaseAdminReady = true;
+    return true;
+  } catch (err) {
+    console.error('Firebase Admin não inicializou no servidor:', err);
+    firebaseAdminFailed = true;
+    return false;
   }
-} catch (err) {
-  // Não derrubar a função serverless inteira se o Firebase Admin não
-  // conseguir inicializar no Vercel (ex.: sem credencial ADC).
-  // Rotas públicas (news, votd, vídeos) não dependem dele; só o
-  // painel admin passa a responder 503/401 até a config ser corrigida.
-  console.error('Firebase Admin não inicializou no servidor:', err);
 }
 
 export interface AuthedRequest extends Request {
@@ -113,6 +123,12 @@ async function requireAdmin(req: AuthedRequest, res: Response, next: NextFunctio
   }
 
   try {
+    const adminReady = await ensureFirebaseAdmin();
+    if (!adminReady) {
+      res.status(503).json({ error: 'Firebase não configurado no servidor.' });
+      return;
+    }
+    const { getAuth } = await import('firebase-admin/auth');
     const decoded = await getAuth().verifyIdToken(token);
     if (!decoded.email_verified || !decoded.email) {
       res.status(403).json({ error: 'Conta sem e-mail verificado.' });
