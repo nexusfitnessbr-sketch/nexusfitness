@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
-import { createNexusApiApp, startNewsScheduler } from './server/app';
+import { createNexusApiApp, startNewsScheduler } from './server/app.ts';
 
 async function startServer() {
   const app = createNexusApiApp();

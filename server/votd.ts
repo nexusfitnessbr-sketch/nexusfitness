@@ -4,7 +4,7 @@ import path from 'node:path';
 import {
   parseBibleGatewayAtomXml,
   type ParsedVotd,
-} from '../src/utils/nexusLogic';
+} from '../src/utils/nexusLogic.ts';
 
 export interface VerseOfTheDayResponse {
   available: boolean;

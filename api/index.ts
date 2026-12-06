@@ -1,5 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createApiRouter } from '../server/app';
+import { createApiRouter } from '../server/app.ts';
 
 const app = express();
 app.use(express.json({ limit: '25mb' }));

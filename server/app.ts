@@ -9,21 +9,21 @@ import { z } from 'zod';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   NEWS_REFRESH_INTERVAL_MS,
-} from '../src/utils/nexusLogic';
+} from '../src/utils/nexusLogic.ts';
 import {
   categorizeVideosWithAI,
   fetchYoutubeChannelVideos,
   runNewsSyncPipeline,
   type ServerNewsItem,
   type ServerSyncRecord,
-} from './integrations';
+} from './integrations.ts';
 import {
   deleteOfficialPostMedia,
   getStorageDiagnostics,
   readLocalCommunityMedia,
   uploadOfficialPostImages,
-} from './storage';
-import { getDailyBibleVerse } from './votd';
+} from './storage.ts';
+import { getDailyBibleVerse } from './votd.ts';
 
 interface FirebaseAppletConfig {
   projectId: string;
