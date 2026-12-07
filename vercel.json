@@ -1,14 +1,1 @@
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": {
-    "api/[...path].ts": {
-      "includeFiles": "firebase-applet-config.json"
-    }
-  },
-  "rewrites": [
-    {
-      "source": "/((?!api/|assets/|.*\\..*).*)",
-      "destination": "/index.html"
-    }
-  ]
-}
+{"$schema":"https://openapi.vercel.sh/vercel.json","functions":{"api/[...path].ts":{"includeFiles":"firebase-applet-config.json"}},"rewrites":[{"destination":"/api/index?__path=:path*","source":"/api/:path*"},{"destination":"/index.html","source":"/((?!api/|assets/|.*\\..*).*)"}]}
