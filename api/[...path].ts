@@ -1,5 +1,5 @@
 import express from 'express';
-import { createApiRouter } from '../server/app.js';
+import { createApiRouter } from '../server/app.ts';
 
 const app = express();
 app.use(express.json({ limit: '25mb' }));
