@@ -1,11 +1,13 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
+  CENTRAL_AREA_LEADS,
   NEWS_REFRESH_INTERVAL_MS,
 } from '../src/utils/nexusLogic.ts';
 import {
@@ -16,9 +18,12 @@ import {
   type ServerSyncRecord,
 } from './integrations.ts';
 import {
+  deleteEvolutionPhoto,
   deleteOfficialPostMedia,
   getStorageDiagnostics,
+  readEvolutionPhoto,
   readLocalCommunityMedia,
+  uploadEvolutionPhoto,
   uploadOfficialPostImages,
 } from './storage.ts';
 import { getDailyBibleVerse } from './votd.ts';
@@ -29,6 +34,16 @@ interface FirebaseAppletConfig {
 }
 
 function loadFirebaseConfig(): FirebaseAppletConfig | null {
+  try {
+    const require = createRequire(import.meta.url);
+    const loaded = require('../firebase-applet-config.json') as FirebaseAppletConfig;
+    if (loaded?.projectId && loaded.projectId !== 'remixed-project-id') {
+      return loaded;
+    }
+  } catch {
+    // Fall back to filesystem read
+  }
+
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     path.resolve(currentDir, '..', 'firebase-applet-config.json'),
@@ -92,6 +107,13 @@ export interface AuthedRequest extends Request {
     uid: string;
     email: string;
   };
+  verifiedUser?: {
+    uid: string;
+    email: string;
+    token: string;
+    isAdmin: boolean;
+    leadArea: 'treinamento' | 'nutricao' | 'marketing' | null;
+  };
 }
 
 async function isCallerAdminInFirestore(uid: string, idToken: string): Promise<boolean> {
@@ -107,6 +129,77 @@ async function isCallerAdminInFirestore(uid: string, idToken: string): Promise<b
     return resp.ok;
   } catch {
     return false;
+  }
+}
+
+async function getCallerMembershipInFirestore(
+  uid: string,
+  idToken: string
+): Promise<{ treinamentoEnabled: boolean; nutricaoEnabled: boolean } | null> {
+  if (!fbConfig) return null;
+  const dbId = fbConfig.firestoreDatabaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fbConfig.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents/centralMemberships/${encodeURIComponent(uid)}`;
+  try {
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as {
+      fields?: {
+        treinamentoEnabled?: { booleanValue?: boolean };
+        nutricaoEnabled?: { booleanValue?: boolean };
+      };
+    };
+    return {
+      treinamentoEnabled: Boolean(json.fields?.treinamentoEnabled?.booleanValue),
+      nutricaoEnabled: Boolean(json.fields?.nutricaoEnabled?.booleanValue),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function requireVerifiedUser(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!fbConfig) {
+    res.status(503).json({ error: 'Firebase não configurado no servidor.' });
+    return;
+  }
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    res.status(401).json({ error: 'Token de autenticação ausente.' });
+    return;
+  }
+  try {
+    const decoded = await getAuth().verifyIdToken(token);
+    if (!decoded.email_verified || !decoded.email) {
+      res.status(403).json({ error: 'Conta sem e-mail verificado.' });
+      return;
+    }
+    const cleanEmail = decoded.email.trim().toLowerCase();
+    const isBootstrap = cleanEmail === ADMIN_BOOTSTRAP_EMAIL;
+    const isAdmin = isBootstrap || (await isCallerAdminInFirestore(decoded.uid, token));
+    const leadArea =
+      cleanEmail === CENTRAL_AREA_LEADS.treinamento
+        ? 'treinamento'
+        : cleanEmail === CENTRAL_AREA_LEADS.nutricao
+          ? 'nutricao'
+          : cleanEmail === CENTRAL_AREA_LEADS.marketing
+            ? 'marketing'
+            : null;
+
+    req.verifiedUser = {
+      uid: decoded.uid,
+      email: cleanEmail,
+      token,
+      isAdmin,
+      leadArea,
+    };
+    next();
+  } catch {
+    res.status(401).json({ error: 'Sessão inválida ou expirada.' });
   }
 }
 
@@ -499,6 +592,139 @@ export function createApiRouter(): express.Router {
       history: serverSyncHistory,
     });
   });
+
+  // --- Central Fitness Protected Evolution Photos ---
+  const uploadEvolutionSchema = z.object({
+    studentUid: z.string().regex(/^[a-zA-Z0-9_-]{3,128}$/),
+    fileName: z.string().min(1).max(160),
+    base64Data: z.string().min(16).max(8_000_000),
+  });
+
+  router.post(
+    '/central/photos/upload',
+    requireVerifiedUser,
+    async (req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const actor = req.verifiedUser;
+      if (!actor) {
+        res.status(401).json({ error: 'Sessão não autenticada.' });
+        return;
+      }
+
+      const parsed = uploadEvolutionSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error:
+            'Arquivo inválido para foto de evolução. Envie JPEG, PNG, WebP ou GIF até 5 MB.',
+        });
+        return;
+      }
+
+      const targetUid = parsed.data.studentUid;
+      const isEvolutionStaff =
+        actor.isAdmin || actor.leadArea === 'treinamento' || actor.leadArea === 'nutricao';
+
+      if (!isEvolutionStaff) {
+        if (actor.uid !== targetUid) {
+          res.status(403).json({
+            error: 'Você só pode enviar fotos de evolução para o seu próprio perfil.',
+          });
+          return;
+        }
+        const membership = await getCallerMembershipInFirestore(actor.uid, actor.token);
+        if (!membership || (!membership.treinamentoEnabled && !membership.nutricaoEnabled)) {
+          res.status(403).json({
+            error:
+              'Acesso de Treinamento ou Nutrição ainda não liberado para enviar fotos de evolução.',
+          });
+          return;
+        }
+      }
+
+      try {
+        const result = await uploadEvolutionPhoto(targetUid, {
+          fileName: parsed.data.fileName,
+          base64Data: parsed.data.base64Data,
+        });
+        res.json({ ok: true, ...result });
+      } catch (err) {
+        res.status(400).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Erro ao armazenar foto de evolução.',
+        });
+      }
+    }
+  );
+
+  router.get(
+    '/central/photos/:studentUid/:fileName',
+    requireVerifiedUser,
+    async (req: AuthedRequest, res) => {
+      const actor = req.verifiedUser;
+      const studentUid = String(req.params.studentUid || '');
+      const fileName = String(req.params.fileName || '');
+
+      if (!actor) {
+        res.status(401).json({ error: 'Sessão não autenticada.' });
+        return;
+      }
+
+      const canView =
+        actor.uid === studentUid ||
+        actor.isAdmin ||
+        actor.leadArea === 'treinamento' ||
+        actor.leadArea === 'nutricao';
+
+      if (!canView) {
+        res.status(403).json({ error: 'Acesso restrito às fotos de evolução deste aluno.' });
+        return;
+      }
+
+      const media = await readEvolutionPhoto(studentUid, fileName);
+      if (!media) {
+        res.status(404).json({ error: 'Foto de evolução não encontrada.' });
+        return;
+      }
+
+      res.setHeader('Content-Type', media.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.send(media.buffer);
+    }
+  );
+
+  const deleteEvolutionSchema = z.object({
+    storagePath: z.string().regex(/^evolution\/[a-zA-Z0-9_-]{3,128}\/[a-zA-Z0-9._-]{4,120}$/),
+  });
+
+  router.post(
+    '/central/photos/delete',
+    requireVerifiedUser,
+    async (req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const actor = req.verifiedUser;
+      if (!actor) {
+        res.status(401).json({ error: 'Sessão não autenticada.' });
+        return;
+      }
+      const parsed = deleteEvolutionSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Caminho de foto inválido.' });
+        return;
+      }
+      const ownerUid = parsed.data.storagePath.split('/')[1] || '';
+      const allowed =
+        actor.uid === ownerUid || actor.isAdmin || actor.leadArea === 'treinamento';
+      if (!allowed) {
+        res.status(403).json({ error: 'Sem permissão para excluir esta foto.' });
+        return;
+      }
+      const deleted = await deleteEvolutionPhoto(parsed.data.storagePath);
+      res.json({ ok: true, deleted });
+    }
+  );
 
   return router;
 }

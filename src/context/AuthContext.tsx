@@ -3,12 +3,16 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
   createUserWithEmailAndPassword,
+  getRedirectResult,
+  GoogleAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
@@ -21,13 +25,17 @@ import {
 } from 'firebase/firestore';
 import {
   auth,
+  createMeetGoogleProvider,
   db,
   googleProvider,
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
-import type { UserProfile } from '../types/nexus';
-import { ADMIN_BOOTSTRAP_EMAIL } from '../utils/nexusLogic';
+import type { CentralAreaKey, UserProfile } from '../types/nexus';
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  resolveUserCentralLeadArea,
+} from '../utils/nexusLogic';
 
 interface AuthContextValue {
   user: User | null;
@@ -36,6 +44,13 @@ interface AuthContextValue {
   isAdmin: boolean;
   isVerified: boolean;
   isBanned: boolean;
+  centralLeadArea: CentralAreaKey | null;
+  meetAccessToken: string | null;
+  meetAccountEmail: string | null;
+  connectGoogleMeetAccount: (
+    expectedLeadEmail?: string
+  ) => Promise<{ email: string; accessToken: string }>;
+  disconnectGoogleMeetAccount: () => void;
   signInWithGoogle: (rememberMe: boolean) => Promise<void>;
   signInWithEmail: (email: string, password: string, rememberMe: boolean) => Promise<void>;
   registerWithEmail: (name: string, email: string, password: string) => Promise<void>;
@@ -45,6 +60,10 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   getIdToken: () => Promise<string | null>;
 }
+
+// In-memory-only Google Meet OAuth token cache (never stored in localStorage or sessionStorage)
+let inMemoryMeetToken: string | null = null;
+let inMemoryMeetEmail: string | null = null;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -68,9 +87,14 @@ export function translateFirebaseAuthError(err: unknown): string {
     case 'auth/operation-not-allowed':
       return 'Provedor E-mail/Senha ainda não ativado no Firebase Console. Utilize o login com Google ou ative E-mail/Senha em Authentication > Sign-in method.';
     case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
       return 'O login com Google foi cancelado antes da conclusão.';
     case 'auth/popup-blocked':
       return 'O navegador bloqueou a janela do Google. Permita popups para continuar.';
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'seu-dominio.vercel.app';
+      return `Domínio "${host}" ainda não autorizado no Firebase Authentication. No Firebase Console > Authentication > Settings > Authorized domains, adicione exatamente "${host}" (sem https:// e sem asterisco *).`;
+    }
     case 'auth/too-many-requests':
       return 'Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente.';
     case 'auth/network-request-failed':
@@ -85,6 +109,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+  const [meetAccessToken, setMeetAccessToken] = useState<string | null>(
+    () => inMemoryMeetToken
+  );
+  const [meetAccountEmail, setMeetAccountEmail] = useState<string | null>(
+    () => inMemoryMeetEmail
+  );
 
   const syncUserDocuments = async (firebaseUser: User) => {
     const uid = firebaseUser.uid;
@@ -178,9 +208,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    void getRedirectResult(auth).catch(() => {
+      // Handled by onAuthStateChanged when redirect succeeds
+    });
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       if (!firebaseUser) {
+        inMemoryMeetToken = null;
+        inMemoryMeetEmail = null;
+        setMeetAccessToken(null);
+        setMeetAccountEmail(null);
         setProfile(null);
         setIsAdmin(false);
         setAuthReady(true);
@@ -197,12 +234,98 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, []);
 
+  const connectGoogleMeetAccount = async (
+    expectedLeadEmail?: string
+  ): Promise<{ email: string; accessToken: string }> => {
+    const currentUser = auth.currentUser;
+    const hintEmail =
+      isAdmin && currentUser?.email ? currentUser.email : expectedLeadEmail;
+    const provider = createMeetGoogleProvider(hintEmail);
+
+    let result;
+    try {
+      if (
+        currentUser &&
+        currentUser.providerData.some((p) => p.providerId === 'google.com')
+      ) {
+        result = await reauthenticateWithPopup(currentUser, provider);
+      } else {
+        result = await signInWithPopup(auth, provider);
+      }
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new Error('Conexão com o Google Meet cancelada antes da confirmação.');
+      }
+      if (code === 'auth/popup-blocked') {
+        throw new Error(
+          'O navegador bloqueou a janela do Google. Permita pop-ups para este site e tente novamente.'
+        );
+      }
+      if (code === 'auth/user-mismatch') {
+        throw new Error(
+          `Selecione a mesma conta Google da sua sessão atual (${
+            currentUser?.email || expectedLeadEmail || ''
+          }) para autorizar o Google Meet.`
+        );
+      }
+      throw err;
+    }
+
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const accessToken = credential?.accessToken;
+    if (!accessToken) {
+      throw new Error(
+        'Não foi possível obter a permissão de acesso ao Google Meet. Tente novamente.'
+      );
+    }
+
+    const connectedEmail = (result.user.email || '').trim().toLowerCase();
+    if (
+      expectedLeadEmail &&
+      !isAdmin &&
+      connectedEmail !== expectedLeadEmail.trim().toLowerCase()
+    ) {
+      throw new Error(
+        `Esta área aceita apenas a conta Google responsável (${expectedLeadEmail}) ou o administrador principal.`
+      );
+    }
+
+    inMemoryMeetToken = accessToken;
+    inMemoryMeetEmail = connectedEmail;
+    setMeetAccessToken(accessToken);
+    setMeetAccountEmail(connectedEmail);
+    return { email: connectedEmail, accessToken };
+  };
+
+  const disconnectGoogleMeetAccount = () => {
+    inMemoryMeetToken = null;
+    inMemoryMeetEmail = null;
+    setMeetAccessToken(null);
+    setMeetAccountEmail(null);
+  };
+
   const signInWithGoogle = async (rememberMe: boolean) => {
     await setPersistence(
       auth,
       rememberMe ? browserLocalPersistence : browserSessionPersistence
     );
-    await signInWithPopup(auth, googleProvider);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (code === 'auth/popup-blocked') {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      throw err;
+    }
   };
 
   const signInWithEmail = async (
@@ -244,6 +367,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
+    inMemoryMeetToken = null;
+    inMemoryMeetEmail = null;
+    setMeetAccessToken(null);
+    setMeetAccountEmail(null);
     await signOut(auth);
   };
 
@@ -252,6 +379,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return auth.currentUser.getIdToken();
   };
 
+  const centralLeadArea = resolveUserCentralLeadArea(
+    user?.email,
+    Boolean(user?.emailVerified)
+  );
+
   const value: AuthContextValue = {
     user,
     profile,
@@ -259,6 +391,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isAdmin,
     isVerified: Boolean(user?.emailVerified),
     isBanned: Boolean(profile?.banned),
+    centralLeadArea,
+    meetAccessToken,
+    meetAccountEmail,
+    connectGoogleMeetAccount,
+    disconnectGoogleMeetAccount,
     signInWithGoogle,
     signInWithEmail,
     registerWithEmail,

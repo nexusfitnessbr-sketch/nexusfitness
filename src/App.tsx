@@ -17,6 +17,10 @@ import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { db } from './lib/firebase';
+import { CentralFitnessHubPage } from './pages/CentralFitnessHubPage';
+import { CentralMarketingPage } from './pages/CentralMarketingPage';
+import { CentralNutricaoPage } from './pages/CentralNutricaoPage';
+import { CentralTreinamentoPage } from './pages/CentralTreinamentoPage';
 import { CommunityPage } from './pages/CommunityPage';
 import { HomePage } from './pages/HomePage';
 import { NewsPage } from './pages/NewsPage';
@@ -43,6 +47,10 @@ const FALLBACK_CATEGORY_ITEMS: VideoCategoryItem[] = DEFAULT_CATEGORIES.map((c) 
 function normalizeRoutePath(pathname: string): NexusRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/comunidade') return '/comunidade';
+  if (clean === '/central-fitness') return '/central-fitness';
+  if (clean === '/central-fitness/treinamento') return '/central-fitness/treinamento';
+  if (clean === '/central-fitness/nutricao') return '/central-fitness/nutricao';
+  if (clean === '/central-fitness/marketing') return '/central-fitness/marketing';
   if (clean === '/nexus-news') return '/nexus-news';
   if (clean === '/videos') return '/videos';
   if (clean === '/admin') return '/admin';
@@ -52,6 +60,10 @@ function normalizeRoutePath(pathname: string): NexusRoute {
 const ROUTE_TITLES: Record<NexusRoute, string> = {
   '/': 'NEXUSFIT — Universo Fitness, Musculação, Nutrição e Comunidade',
   '/comunidade': 'Comunidade NEXUSFIT — Canal Oficial e Chat Geral',
+  '/central-fitness': 'CENTRAL FITNESS — Performance, Saúde e Negócios | NEXUSFIT',
+  '/central-fitness/treinamento': 'Treinamento — Central Fitness NEXUSFIT',
+  '/central-fitness/nutricao': 'Nutrição — Central Fitness NEXUSFIT',
+  '/central-fitness/marketing': 'Digital Fitness — Central Fitness NEXUSFIT',
   '/nexus-news': 'NEXUSFIT NEWS — Notícias de Musculação, Saúde e Fitness',
   '/videos': 'Biblioteca de Vídeos — NEXUSFIT',
   '/admin': 'Painel Administrativo — NEXUSFIT',
@@ -353,7 +365,30 @@ function NexusFitContent() {
             }}
           />
         ) : currentRoute === '/comunidade' ? (
-          <CommunityPage onOpenAuth={() => setAuthModalOpen(true)} />
+          <CommunityPage
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onNavigate={navigate}
+          />
+        ) : currentRoute === '/central-fitness' ? (
+          <CentralFitnessHubPage
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        ) : currentRoute === '/central-fitness/treinamento' ? (
+          <CentralTreinamentoPage
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        ) : currentRoute === '/central-fitness/nutricao' ? (
+          <CentralNutricaoPage
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        ) : currentRoute === '/central-fitness/marketing' ? (
+          <CentralMarketingPage
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
         ) : currentRoute === '/nexus-news' ? (
           <NewsPage
             articles={news}

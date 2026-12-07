@@ -315,3 +315,189 @@ export async function readLocalCommunityMedia(
     return null;
   }
 }
+
+function sanitizeStudentUid(rawUid: string): string {
+  const cleaned = rawUid.trim();
+  if (!/^[a-zA-Z0-9_-]{3,128}$/.test(cleaned)) {
+    throw new Error('Identificador de aluno inválido para armazenamento.');
+  }
+  return cleaned;
+}
+
+export async function uploadEvolutionPhoto(
+  studentUid: string,
+  file: { fileName: string; base64Data: string }
+): Promise<{
+  photoUrl: string;
+  storagePath: string;
+  mimeType: string;
+  sizeBytes: number;
+  driver: 'supabase' | 'local_bucket';
+}> {
+  const safeUid = sanitizeStudentUid(studentUid);
+  const buffer = decodeBase64Payload(file.base64Data);
+
+  if (buffer.byteLength === 0 || buffer.byteLength > MAX_OFFICIAL_IMAGE_BYTES) {
+    throw new Error(
+      `A fotografia "${file.fileName}" excede o limite de 5 MB ou está corrompida.`
+    );
+  }
+
+  const magic = detectImageMagicBytes(new Uint8Array(buffer));
+  if (!magic.valid || !magic.ext || !magic.mime) {
+    throw new Error(
+      `Formato não permitido para "${file.fileName}". Envie apenas JPEG, PNG, WebP ou GIF válidos.`
+    );
+  }
+
+  const randomHex = crypto.randomBytes(6).toString('hex');
+  const safeFileName = `evo_${Date.now()}_${randomHex}.${magic.ext}`;
+  const storagePath = `evolution/${safeUid}/${safeFileName}`;
+  const protectedRouteUrl = `/api/central/photos/${encodeURIComponent(safeUid)}/${encodeURIComponent(
+    safeFileName
+  )}`;
+
+  const supabaseCfg = getSupabaseStorageConfig();
+  if (supabaseCfg) {
+    await ensureSupabaseBucketExists(supabaseCfg);
+    const uploadResp = await fetch(
+      `${supabaseCfg.url}/storage/v1/object/${encodeURIComponent(
+        supabaseCfg.bucket
+      )}/${storagePath}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${supabaseCfg.serviceRoleKey}`,
+          apikey: supabaseCfg.serviceRoleKey,
+          'Content-Type': magic.mime,
+          'x-upsert': 'true',
+        },
+        body: new Uint8Array(buffer),
+      }
+    );
+
+    if (!uploadResp.ok) {
+      const errBody = await uploadResp.text().catch(() => '');
+      throw new Error(
+        `Erro ao enviar foto de evolução (${uploadResp.status}): ${errBody.slice(0, 180)}`
+      );
+    }
+
+    return {
+      photoUrl: protectedRouteUrl,
+      storagePath,
+      mimeType: magic.mime,
+      sizeBytes: buffer.byteLength,
+      driver: 'supabase',
+    };
+  }
+
+  const studentDir = path.resolve(LOCAL_BUCKET_ROOT, 'evolution', safeUid);
+  if (!studentDir.startsWith(path.resolve(LOCAL_BUCKET_ROOT, 'evolution') + path.sep)) {
+    throw new Error('Caminho de armazenamento inválido.');
+  }
+  await fs.mkdir(studentDir, { recursive: true });
+  const targetFile = path.resolve(studentDir, safeFileName);
+  if (!targetFile.startsWith(studentDir + path.sep)) {
+    throw new Error('Nome de arquivo inválido.');
+  }
+  await fs.writeFile(targetFile, buffer);
+
+  return {
+    photoUrl: protectedRouteUrl,
+    storagePath,
+    mimeType: magic.mime,
+    sizeBytes: buffer.byteLength,
+    driver: 'local_bucket',
+  };
+}
+
+export async function readEvolutionPhoto(
+  rawStudentUid: string,
+  rawFileName: string
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  if (
+    !/^[a-zA-Z0-9_-]{3,128}$/.test(rawStudentUid) ||
+    !/^[a-zA-Z0-9._-]{4,120}$/.test(rawFileName)
+  ) {
+    return null;
+  }
+
+  const supabaseCfg = getSupabaseStorageConfig();
+  if (supabaseCfg) {
+    const storagePath = `evolution/${rawStudentUid}/${rawFileName}`;
+    try {
+      const resp = await fetch(
+        `${supabaseCfg.url}/storage/v1/object/${encodeURIComponent(
+          supabaseCfg.bucket
+        )}/${storagePath}`,
+        {
+          headers: {
+            Authorization: `Bearer ${supabaseCfg.serviceRoleKey}`,
+            apikey: supabaseCfg.serviceRoleKey,
+          },
+        }
+      );
+      if (!resp.ok) return null;
+      const arr = new Uint8Array(await resp.arrayBuffer());
+      const magic = detectImageMagicBytes(arr);
+      if (!magic.valid || !magic.mime) return null;
+      return { buffer: Buffer.from(arr), mimeType: magic.mime };
+    } catch {
+      return null;
+    }
+  }
+
+  const baseDir = path.resolve(LOCAL_BUCKET_ROOT, 'evolution');
+  const resolvedPath = path.resolve(baseDir, rawStudentUid, rawFileName);
+  if (!resolvedPath.startsWith(baseDir + path.sep)) {
+    return null;
+  }
+
+  try {
+    const buffer = await fs.readFile(resolvedPath);
+    const magic = detectImageMagicBytes(new Uint8Array(buffer));
+    if (!magic.valid || !magic.mime) {
+      return null;
+    }
+    return { buffer, mimeType: magic.mime };
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteEvolutionPhoto(storagePath: string): Promise<boolean> {
+  const clean = String(storagePath || '').trim();
+  if (!/^evolution\/[a-zA-Z0-9_-]{3,128}\/[a-zA-Z0-9._-]{4,120}$/.test(clean)) {
+    return false;
+  }
+
+  const supabaseCfg = getSupabaseStorageConfig();
+  if (supabaseCfg) {
+    const resp = await fetch(
+      `${supabaseCfg.url}/storage/v1/object/${encodeURIComponent(supabaseCfg.bucket)}`,
+      {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${supabaseCfg.serviceRoleKey}`,
+          apikey: supabaseCfg.serviceRoleKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ prefixes: [clean] }),
+      }
+    );
+    return resp.ok;
+  }
+
+  const absPath = path.resolve(LOCAL_BUCKET_ROOT, clean);
+  if (!absPath.startsWith(path.resolve(LOCAL_BUCKET_ROOT, 'evolution') + path.sep)) {
+    return false;
+  }
+  try {
+    await fs.unlink(absPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+

@@ -4,10 +4,34 @@ import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const configuredDatabaseId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId?.trim() || undefined;
+export const db = configuredDatabaseId
+  ? getFirestore(app, configuredDatabaseId)
+  : getFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const SCOPES = [
+  'https://www.googleapis.com/auth/meetings.space.created',
+  'https://www.googleapis.com/auth/meetings.space.readonly',
+] as const;
+
+export function createMeetGoogleProvider(loginHint?: string): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  for (const scope of SCOPES) {
+    provider.addScope(scope);
+  }
+  const params: Record<string, string> = {
+    prompt: 'consent select_account',
+  };
+  if (loginHint && loginHint.trim()) {
+    params.login_hint = loginHint.trim();
+  }
+  provider.setCustomParameters(params);
+  return provider;
+}
 
 export enum OperationType {
   CREATE = 'create',

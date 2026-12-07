@@ -39,6 +39,30 @@ service cloud.firestore {
       );
     }
 
+    function isAreaLead(area) {
+      return isVerified() && (
+        (area == 'treinamento' && request.auth.token.email == 'wsoaresdeoliveira18@gmail.com') ||
+        (area == 'nutricao' && request.auth.token.email == 'douglaseduardo104@gmail.com') ||
+        (area == 'marketing' && request.auth.token.email == 'matheusharry201@gmail.com')
+      );
+    }
+
+    function isAnyAreaLead() {
+      return isAreaLead('treinamento') || isAreaLead('nutricao') || isAreaLead('marketing');
+    }
+
+    function isCentralStaff(area) {
+      return isAdmin() || isAreaLead(area);
+    }
+
+    function hasAreaAccess(uid, area) {
+      return exists(/databases/$(database)/documents/centralMemberships/$(uid)) && (
+        (area == 'treinamento' && get(/databases/$(database)/documents/centralMemberships/$(uid)).data.treinamentoEnabled == true) ||
+        (area == 'nutricao' && get(/databases/$(database)/documents/centralMemberships/$(uid)).data.nutricaoEnabled == true) ||
+        (area == 'marketing' && get(/databases/$(database)/documents/centralMemberships/$(uid)).data.marketingEnabled == true)
+      );
+    }
+
     function isBanned() {
       return exists(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.banned == true;
@@ -179,6 +203,119 @@ service cloud.firestore {
         && data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 1000
         && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 254))
         && data.createdAt is timestamp;
+    }
+
+    function isValidCentralMembership(data, memberId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'treinamentoEnabled', 'nutricaoEnabled', 'marketingEnabled', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'goal', 'treinamentoEnabled', 'nutricaoEnabled', 'marketingEnabled', 'active', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == memberId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('goal' in data) || (data.goal is string && data.goal.size() <= 240))
+        && data.treinamentoEnabled is bool
+        && data.nutricaoEnabled is bool
+        && data.marketingEnabled is bool
+        && data.active is bool
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 254))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrainingProtocol(data) {
+      return data.keys().hasAll(['studentUid', 'studentName', 'title', 'objective', 'splitLabel', 'weeklyFrequency', 'exercisesText', 'status', 'leadEmail', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['studentUid', 'studentName', 'title', 'objective', 'splitLabel', 'weeklyFrequency', 'exercisesText', 'professionalNotes', 'status', 'leadEmail', 'authorId', 'createdAt', 'updatedAt'])
+        && data.studentUid is string && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.objective is string && data.objective.size() >= 2 && data.objective.size() <= 160
+        && data.splitLabel is string && data.splitLabel.size() >= 1 && data.splitLabel.size() <= 60
+        && data.weeklyFrequency is string && data.weeklyFrequency.size() >= 1 && data.weeklyFrequency.size() <= 40
+        && data.exercisesText is string && data.exercisesText.size() >= 5 && data.exercisesText.size() <= 6000
+        && (!('professionalNotes' in data) || (data.professionalNotes is string && data.professionalNotes.size() <= 2000))
+        && data.status in ['active', 'archived']
+        && data.leadEmail is string && data.leadEmail.size() >= 3 && data.leadEmail.size() <= 254
+        && data.authorId is string && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvolutionEntry(data) {
+      return data.keys().hasAll(['studentUid', 'studentName', 'recordedDate', 'poseLabel', 'photoUrl', 'storagePath', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['studentUid', 'studentName', 'recordedDate', 'poseLabel', 'weightKg', 'bodyFatPct', 'waistCm', 'chestCm', 'armCm', 'thighCm', 'photoUrl', 'storagePath', 'studentNotes', 'professionalNotes', 'reviewedBy', 'createdAt', 'updatedAt'])
+        && data.studentUid is string && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80
+        && data.recordedDate is string && data.recordedDate.size() >= 8 && data.recordedDate.size() <= 20
+        && data.poseLabel in ['Frente', 'Costas', 'Lateral', 'Outro']
+        && (!('weightKg' in data) || (data.weightKg is number && data.weightKg >= 25 && data.weightKg <= 350))
+        && (!('bodyFatPct' in data) || (data.bodyFatPct is number && data.bodyFatPct >= 2 && data.bodyFatPct <= 70))
+        && (!('waistCm' in data) || (data.waistCm is number && data.waistCm >= 30 && data.waistCm <= 250))
+        && (!('chestCm' in data) || (data.chestCm is number && data.chestCm >= 40 && data.chestCm <= 250))
+        && (!('armCm' in data) || (data.armCm is number && data.armCm >= 15 && data.armCm <= 100))
+        && (!('thighCm' in data) || (data.thighCm is number && data.thighCm >= 25 && data.thighCm <= 150))
+        && data.photoUrl is string && data.photoUrl.size() >= 5 && data.photoUrl.size() <= 600
+        && data.storagePath is string && data.storagePath.size() >= 5 && data.storagePath.size() <= 300
+        && (!('studentNotes' in data) || (data.studentNotes is string && data.studentNotes.size() <= 1200))
+        && (!('professionalNotes' in data) || (data.professionalNotes is string && data.professionalNotes.size() <= 2000))
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 254))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNutritionPlan(data) {
+      return data.keys().hasAll(['studentUid', 'studentName', 'title', 'caloriesTarget', 'proteinGrams', 'carbsGrams', 'fatsGrams', 'hydrationLiters', 'mealsText', 'status', 'leadEmail', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['studentUid', 'studentName', 'title', 'caloriesTarget', 'proteinGrams', 'carbsGrams', 'fatsGrams', 'hydrationLiters', 'mealsText', 'guidelinesText', 'supplementsText', 'professionalNotes', 'status', 'leadEmail', 'authorId', 'createdAt', 'updatedAt'])
+        && data.studentUid is string && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.caloriesTarget is int && data.caloriesTarget >= 600 && data.caloriesTarget <= 12000
+        && data.proteinGrams is int && data.proteinGrams >= 20 && data.proteinGrams <= 800
+        && data.carbsGrams is int && data.carbsGrams >= 0 && data.carbsGrams <= 1500
+        && data.fatsGrams is int && data.fatsGrams >= 10 && data.fatsGrams <= 400
+        && data.hydrationLiters is number && data.hydrationLiters >= 0.5 && data.hydrationLiters <= 15
+        && data.mealsText is string && data.mealsText.size() >= 5 && data.mealsText.size() <= 6000
+        && (!('guidelinesText' in data) || (data.guidelinesText is string && data.guidelinesText.size() <= 3000))
+        && (!('supplementsText' in data) || (data.supplementsText is string && data.supplementsText.size() <= 2000))
+        && (!('professionalNotes' in data) || (data.professionalNotes is string && data.professionalNotes.size() <= 2000))
+        && data.status in ['active', 'archived']
+        && data.leadEmail is string && data.leadEmail.size() >= 3 && data.leadEmail.size() <= 254
+        && data.authorId is string && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketingMaterial(data) {
+      return data.keys().hasAll(['title', 'topic', 'format', 'summary', 'content', 'visibility', 'leadEmail', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'topic', 'format', 'summary', 'content', 'resourceUrl', 'visibility', 'leadEmail', 'authorId', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 80
+        && data.format in ['Aula', 'Framework', 'Roteiro', 'Checklist', 'Mentoria']
+        && data.summary is string && data.summary.size() >= 5 && data.summary.size() <= 500
+        && data.content is string && data.content.size() >= 10 && data.content.size() <= 8000
+        && (!('resourceUrl' in data) || (data.resourceUrl is string && data.resourceUrl.size() <= 500))
+        && data.visibility in ['enrolled', 'public']
+        && data.leadEmail is string && data.leadEmail.size() >= 3 && data.leadEmail.size() <= 254
+        && data.authorId is string && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMeetConsultation(data) {
+      return data.keys().hasAll(['area', 'studentUid', 'studentName', 'title', 'scheduledFor', 'durationMinutes', 'status', 'leadEmail', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['area', 'studentUid', 'studentName', 'title', 'scheduledFor', 'durationMinutes', 'meetUrl', 'status', 'notes', 'leadEmail', 'authorId', 'createdAt', 'updatedAt'])
+        && data.area in ['treinamento', 'nutricao', 'marketing']
+        && data.studentUid is string && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.scheduledFor is string && data.scheduledFor.size() >= 10 && data.scheduledFor.size() <= 40
+        && data.durationMinutes is int && data.durationMinutes >= 15 && data.durationMinutes <= 180
+        && (!('meetUrl' in data) || (data.meetUrl is string && data.meetUrl.size() <= 500))
+        && data.status in ['scheduled', 'completed', 'cancelled']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.leadEmail is string && data.leadEmail.size() >= 3 && data.leadEmail.size() <= 254
+        && data.authorId is string && isValidId(data.authorId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // --- Collection Rules ---
@@ -349,6 +486,196 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    // --- Central Fitness Collections ---
+
+    match /centralMemberships/{memberId} {
+      allow get: if isValidId(memberId) && (isOwner(memberId) || isAdmin() || isAnyAreaLead());
+      allow list: if isAdmin() || isAnyAreaLead();
+      allow create: if isVerified()
+        && isValidId(memberId)
+        && isValidCentralMembership(incoming(), memberId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(memberId)
+            && incoming().treinamentoEnabled == false
+            && incoming().nutricaoEnabled == false
+            && incoming().marketingEnabled == false
+            && incoming().active == true
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(memberId)
+        && isValidCentralMembership(incoming(), memberId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isAreaLead('treinamento')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['treinamentoEnabled', 'updatedBy', 'updatedAt'])
+          ) ||
+          (
+            isAreaLead('nutricao')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nutricaoEnabled', 'updatedBy', 'updatedAt'])
+          ) ||
+          (
+            isAreaLead('marketing')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['marketingEnabled', 'updatedBy', 'updatedAt'])
+          ) ||
+          (
+            isOwner(memberId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'goal', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(memberId);
+    }
+
+    match /trainingProtocols/{protocolId} {
+      allow get: if isValidId(protocolId) && isVerified() && (
+        existing().studentUid == request.auth.uid || isCentralStaff('treinamento')
+      );
+      allow list: if isVerified() && (
+        existing().studentUid == request.auth.uid || isCentralStaff('treinamento')
+      );
+      allow create: if isCentralStaff('treinamento')
+        && isValidId(protocolId)
+        && isValidTrainingProtocol(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCentralStaff('treinamento')
+        && isValidId(protocolId)
+        && isValidTrainingProtocol(incoming())
+        && incoming().studentUid == existing().studentUid
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isCentralStaff('treinamento') && isValidId(protocolId);
+    }
+
+    match /evolutionEntries/{entryId} {
+      allow get: if isValidId(entryId) && isVerified() && (
+        existing().studentUid == request.auth.uid ||
+        isCentralStaff('treinamento') ||
+        isCentralStaff('nutricao')
+      );
+      allow list: if isVerified() && (
+        existing().studentUid == request.auth.uid ||
+        isCentralStaff('treinamento') ||
+        isCentralStaff('nutricao')
+      );
+      allow create: if isVerified()
+        && isValidId(entryId)
+        && isValidEvolutionEntry(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isCentralStaff('treinamento') ||
+          isCentralStaff('nutricao') ||
+          (
+            incoming().studentUid == request.auth.uid
+            && (hasAreaAccess(request.auth.uid, 'treinamento') || hasAreaAccess(request.auth.uid, 'nutricao'))
+            && !('professionalNotes' in incoming())
+            && !('reviewedBy' in incoming())
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(entryId)
+        && isValidEvolutionEntry(incoming())
+        && incoming().studentUid == existing().studentUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isCentralStaff('treinamento') ||
+          isCentralStaff('nutricao') ||
+          (
+            existing().studentUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['studentNotes', 'poseLabel', 'weightKg', 'bodyFatPct', 'waistCm', 'chestCm', 'armCm', 'thighCm', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(entryId) && (
+        existing().studentUid == request.auth.uid ||
+        isCentralStaff('treinamento') ||
+        isAdmin()
+      );
+    }
+
+    match /nutritionPlans/{planId} {
+      allow get: if isValidId(planId) && isVerified() && (
+        existing().studentUid == request.auth.uid || isCentralStaff('nutricao')
+      );
+      allow list: if isVerified() && (
+        existing().studentUid == request.auth.uid || isCentralStaff('nutricao')
+      );
+      allow create: if isCentralStaff('nutricao')
+        && isValidId(planId)
+        && isValidNutritionPlan(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCentralStaff('nutricao')
+        && isValidId(planId)
+        && isValidNutritionPlan(incoming())
+        && incoming().studentUid == existing().studentUid
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isCentralStaff('nutricao') && isValidId(planId);
+    }
+
+    match /marketingMaterials/{materialId} {
+      allow get: if isValidId(materialId) && (
+        existing().visibility == 'public' ||
+        (isVerified() && (hasAreaAccess(request.auth.uid, 'marketing') || isCentralStaff('marketing')))
+      );
+      allow list: if existing().visibility == 'public' || (
+        isVerified() && (hasAreaAccess(request.auth.uid, 'marketing') || isCentralStaff('marketing'))
+      );
+      allow create: if isCentralStaff('marketing')
+        && isValidId(materialId)
+        && isValidMarketingMaterial(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCentralStaff('marketing')
+        && isValidId(materialId)
+        && isValidMarketingMaterial(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isCentralStaff('marketing') && isValidId(materialId);
+    }
+
+    match /meetConsultations/{consultationId} {
+      allow get: if isValidId(consultationId) && isVerified() && (
+        existing().studentUid == request.auth.uid || isCentralStaff(existing().area)
+      );
+      allow list: if isVerified() && (
+        existing().studentUid == request.auth.uid || isCentralStaff(existing().area)
+      );
+      allow create: if isVerified()
+        && isValidId(consultationId)
+        && isValidMeetConsultation(incoming())
+        && isCentralStaff(incoming().area)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(consultationId)
+        && isValidMeetConsultation(incoming())
+        && incoming().area == existing().area
+        && incoming().studentUid == existing().studentUid
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isCentralStaff(existing().area);
+      allow delete: if isVerified() && isValidId(consultationId) && isCentralStaff(existing().area);
     }
   }
 }

@@ -1,4 +1,4 @@
-import { ArrowRight, Megaphone, MessageSquare, Newspaper } from 'lucide-react';
+import { ArrowRight, Dumbbell, Megaphone, MessageSquare, Newspaper } from 'lucide-react';
 import { CategoriesSection } from '../components/CategoriesSection';
 import { HeroSection } from '../components/HeroSection';
 import { PalavraDoDiaCard } from '../components/PalavraDoDiaCard';
@@ -93,7 +93,39 @@ export function HomePage({
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 sm:gap-6 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-3">
+            {/* Portal Card: Central Fitness */}
+            <div className="nexus-glass rounded-2xl p-5 sm:p-8 flex flex-col justify-between gap-5 sm:gap-6 border-sky-400/30 hover:border-sky-400/50 transition-colors">
+              <div className="space-y-3">
+                <div className="flex items-center gap-3 text-sky-400">
+                  <Dumbbell className="h-5 w-5" aria-hidden="true" />
+                  <span className="text-xs font-semibold uppercase tracking-wider">
+                    Performance, Saúde e Negócios
+                  </span>
+                </div>
+                <h3 className="font-display text-2xl sm:text-3xl font-bold uppercase text-white">
+                  CENTRAL FITNESS
+                </h3>
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  Treinamento, Nutrição e Digital Fitness com fichas personalizadas, evolução física comparativa, planos alimentares e mentorias.
+                </p>
+              </div>
+
+              <div>
+                <a
+                  href="/central-fitness"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate('/central-fitness');
+                  }}
+                  className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-sky-500 px-5 py-3 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-sky-400 transition-colors"
+                >
+                  <span>Abrir Central Fitness</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+
             {/* Portal Card: Comunidade */}
             <div className="nexus-glass rounded-2xl p-5 sm:p-8 flex flex-col justify-between gap-5 sm:gap-6 hover:border-sky-400/35 transition-colors">
               <div className="space-y-3">
@@ -119,7 +151,7 @@ export function HomePage({
                     e.preventDefault();
                     onNavigate('/comunidade');
                   }}
-                  className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-sky-500 px-5 py-3 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-sky-400 transition-colors"
+                  className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg border border-sky-400/35 bg-sky-500/15 px-5 py-3 text-xs font-bold uppercase tracking-wider text-sky-300 hover:bg-sky-500 hover:text-slate-950 transition-colors"
                 >
                   <span>Abrir Comunidade</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />

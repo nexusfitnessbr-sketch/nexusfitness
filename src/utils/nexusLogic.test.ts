@@ -186,3 +186,105 @@ test('detectImageMagicBytes validates real image signatures and rejects SVG/scri
   });
   assert.equal(detectImageMagicBytes(svgSpoof).valid, false);
 });
+
+import {
+  CENTRAL_AREAS_META,
+  CENTRAL_AREA_LEADS,
+  MARKETING_TOPICS,
+  resolveUserCentralLeadArea,
+  canManageCentralArea,
+  isValidGoogleMeetUrl,
+  computeEvolutionDelta,
+} from './nexusLogic';
+
+test('CENTRAL_AREAS_META and CENTRAL_AREA_LEADS map each designated specialist email correctly', () => {
+  assert.equal(CENTRAL_AREAS_META.length, 3);
+  assert.equal(CENTRAL_AREA_LEADS.treinamento, 'wsoaresdeoliveira18@gmail.com');
+  assert.equal(CENTRAL_AREA_LEADS.nutricao, 'douglaseduardo104@gmail.com');
+  assert.equal(CENTRAL_AREA_LEADS.marketing, 'matheusharry201@gmail.com');
+  assert.equal(MARKETING_TOPICS.length, 8);
+});
+
+test('resolveUserCentralLeadArea and canManageCentralArea enforce verified email & per-area isolation', () => {
+  assert.equal(resolveUserCentralLeadArea('wsoaresdeoliveira18@gmail.com', false), null);
+  assert.equal(
+    resolveUserCentralLeadArea('WSOARESDEOLIVEIRA18@gmail.com', true),
+    'treinamento'
+  );
+  assert.equal(
+    resolveUserCentralLeadArea('douglaseduardo104@gmail.com', true),
+    'nutricao'
+  );
+  assert.equal(
+    resolveUserCentralLeadArea('matheusharry201@gmail.com', true),
+    'marketing'
+  );
+
+  // Treinamento lead manages ONLY treinamento
+  assert.equal(
+    canManageCentralArea('wsoaresdeoliveira18@gmail.com', true, false, 'treinamento'),
+    true
+  );
+  assert.equal(
+    canManageCentralArea('wsoaresdeoliveira18@gmail.com', true, false, 'nutricao'),
+    false
+  );
+  assert.equal(
+    canManageCentralArea('wsoaresdeoliveira18@gmail.com', true, false, 'marketing'),
+    false
+  );
+
+  // Main admin manages all 3 areas
+  assert.equal(
+    canManageCentralArea('nexusfitnessbr@gmail.com', true, true, 'treinamento'),
+    true
+  );
+  assert.equal(
+    canManageCentralArea('nexusfitnessbr@gmail.com', true, true, 'nutricao'),
+    true
+  );
+  assert.equal(
+    canManageCentralArea('nexusfitnessbr@gmail.com', true, true, 'marketing'),
+    true
+  );
+});
+
+test('isValidGoogleMeetUrl validates real meet.google.com URLs and rejects unsafe schemes', () => {
+  assert.equal(isValidGoogleMeetUrl(''), true);
+  assert.equal(isValidGoogleMeetUrl('https://meet.google.com/abc-defg-hij'), true);
+  assert.equal(isValidGoogleMeetUrl('http://meet.google.com/abc-defg-hij'), false);
+  assert.equal(isValidGoogleMeetUrl('https://evil.example.com/abc-defg-hij'), false);
+  assert.equal(isValidGoogleMeetUrl('javascript:alert(1)'), false);
+});
+
+test('computeEvolutionDelta calculates exact metric differences and day span between periods', () => {
+  const delta = computeEvolutionDelta(
+    {
+      recordedDate: '2026-10-01',
+      weightKg: 84.5,
+      bodyFatPct: 18.2,
+      waistCm: 88.0,
+      chestCm: 102.0,
+      armCm: 38.0,
+      thighCm: 59.5,
+    },
+    {
+      recordedDate: '2026-12-01',
+      weightKg: 81.2,
+      bodyFatPct: 14.0,
+      waistCm: 82.5,
+      chestCm: 104.5,
+      armCm: 39.2,
+      thighCm: 60.5,
+    }
+  );
+
+  assert.equal(delta.daysBetween, 61);
+  assert.equal(delta.weightDiff, -3.3);
+  assert.equal(delta.bodyFatDiff, -4.2);
+  assert.equal(delta.waistDiff, -5.5);
+  assert.equal(delta.chestDiff, 2.5);
+  assert.equal(delta.armDiff, 1.2);
+  assert.equal(delta.thighDiff, 1.0);
+});
+

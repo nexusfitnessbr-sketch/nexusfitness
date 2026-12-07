@@ -12,6 +12,7 @@ interface HeaderProps {
 const NAV_ITEMS: Array<{ route: NexusRoute; label: string }> = [
   { route: '/', label: 'Início' },
   { route: '/comunidade', label: 'Comunidade' },
+  { route: '/central-fitness', label: 'Central Fitness' },
   { route: '/nexus-news', label: 'NEXUS NEWS' },
   { route: '/videos', label: 'Vídeos' },
 ];
@@ -55,7 +56,10 @@ export function Header({ currentRoute, onNavigate, onOpenAuth }: HeaderProps) {
           className="hidden md:flex items-center gap-7 text-sm font-medium"
         >
           {NAV_ITEMS.map((item) => {
-            const active = currentRoute === item.route;
+            const active =
+              item.route === '/central-fitness'
+                ? currentRoute.startsWith('/central-fitness')
+                : currentRoute === item.route;
             return (
               <a
                 key={item.route}
@@ -176,7 +180,10 @@ export function Header({ currentRoute, onNavigate, onOpenAuth }: HeaderProps) {
           )}
 
           {NAV_ITEMS.map((item) => {
-            const active = currentRoute === item.route;
+            const active =
+              item.route === '/central-fitness'
+                ? currentRoute.startsWith('/central-fitness')
+                : currentRoute === item.route;
             return (
               <a
                 key={item.route}

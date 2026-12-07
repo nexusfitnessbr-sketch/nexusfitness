@@ -73,7 +73,128 @@ export interface YoutubeConfig {
   lastSyncedAt?: string;
 }
 
-export type NexusRoute = '/' | '/comunidade' | '/nexus-news' | '/videos' | '/admin';
+export type NexusRoute =
+  | '/'
+  | '/comunidade'
+  | '/central-fitness'
+  | '/central-fitness/treinamento'
+  | '/central-fitness/nutricao'
+  | '/central-fitness/marketing'
+  | '/nexus-news'
+  | '/videos'
+  | '/admin';
+
+export type CentralAreaKey = 'treinamento' | 'nutricao' | 'marketing';
+
+export interface CentralMembershipItem {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string;
+  goal?: string;
+  treinamentoEnabled: boolean;
+  nutricaoEnabled: boolean;
+  marketingEnabled: boolean;
+  active: boolean;
+  updatedBy?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface TrainingProtocolItem {
+  id: string;
+  studentUid: string;
+  studentName: string;
+  title: string;
+  objective: string;
+  splitLabel: string;
+  weeklyFrequency: string;
+  exercisesText: string;
+  professionalNotes?: string;
+  status: 'active' | 'archived';
+  leadEmail: string;
+  authorId: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type EvolutionPoseLabel = 'Frente' | 'Costas' | 'Lateral' | 'Outro';
+
+export interface EvolutionEntryItem {
+  id: string;
+  studentUid: string;
+  studentName: string;
+  recordedDate: string;
+  poseLabel: EvolutionPoseLabel;
+  weightKg?: number;
+  bodyFatPct?: number;
+  waistCm?: number;
+  chestCm?: number;
+  armCm?: number;
+  thighCm?: number;
+  photoUrl: string;
+  storagePath: string;
+  studentNotes?: string;
+  professionalNotes?: string;
+  reviewedBy?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface NutritionPlanItem {
+  id: string;
+  studentUid: string;
+  studentName: string;
+  title: string;
+  caloriesTarget: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatsGrams: number;
+  hydrationLiters: number;
+  mealsText: string;
+  guidelinesText?: string;
+  supplementsText?: string;
+  professionalNotes?: string;
+  status: 'active' | 'archived';
+  leadEmail: string;
+  authorId: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type MarketingFormat = 'Aula' | 'Framework' | 'Roteiro' | 'Checklist' | 'Mentoria';
+
+export interface MarketingMaterialItem {
+  id: string;
+  title: string;
+  topic: string;
+  format: MarketingFormat;
+  summary: string;
+  content: string;
+  resourceUrl?: string;
+  visibility: 'enrolled' | 'public';
+  leadEmail: string;
+  authorId: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface MeetConsultationItem {
+  id: string;
+  area: CentralAreaKey;
+  studentUid: string;
+  studentName: string;
+  title: string;
+  scheduledFor: string;
+  durationMinutes: number;
+  meetUrl?: string;
+  status: 'scheduled' | 'completed' | 'cancelled';
+  notes?: string;
+  leadEmail: string;
+  authorId: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
 
 export interface OfficialPostItem {
   id: string;

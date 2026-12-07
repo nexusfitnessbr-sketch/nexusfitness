@@ -48,6 +48,13 @@ export function Footer({ onNavigate }: FooterProps) {
             Comunidade
           </a>
           <a
+            href="/central-fitness"
+            onClick={(e) => handleNav(e, '/central-fitness')}
+            className="hover:text-sky-300 transition-colors"
+          >
+            Central Fitness
+          </a>
+          <a
             href="/nexus-news"
             onClick={(e) => handleNav(e, '/nexus-news')}
             className="hover:text-sky-300 transition-colors"

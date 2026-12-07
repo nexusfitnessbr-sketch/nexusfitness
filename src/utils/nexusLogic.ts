@@ -412,3 +412,175 @@ export function detectImageMagicBytes(bytes: Uint8Array): {
 
   return { valid: false, ext: null, mime: null };
 }
+
+export type CentralLeadArea = 'treinamento' | 'nutricao' | 'marketing';
+
+export const CENTRAL_AREA_LEADS: Record<CentralLeadArea, string> = {
+  treinamento: 'wsoaresdeoliveira18@gmail.com',
+  nutricao: 'douglaseduardo104@gmail.com',
+  marketing: 'matheusharry201@gmail.com',
+};
+
+export interface CentralAreaMeta {
+  key: CentralLeadArea;
+  route: '/central-fitness/treinamento' | '/central-fitness/nutricao' | '/central-fitness/marketing';
+  title: string;
+  shortTitle: string;
+  subtitle: string;
+  leadEmail: string;
+  leadRoleTitle: string;
+  highlights: string[];
+}
+
+export const CENTRAL_AREAS_META: CentralAreaMeta[] = [
+  {
+    key: 'treinamento',
+    route: '/central-fitness/treinamento',
+    title: 'Treinamento',
+    shortTitle: 'Treinamento',
+    subtitle:
+      'Fichas personalizadas, protocolos individuais, evolução física com comparação fotográfica e consultorias.',
+    leadEmail: CENTRAL_AREA_LEADS.treinamento,
+    leadRoleTitle: 'Responsável Técnico · Treinamento',
+    highlights: [
+      'Fichas de treino personalizadas e divisões semanais',
+      'Upload e histórico de evolução física com fotos',
+      'Comparação lado a lado de diferentes períodos',
+      'Observações individuais e chamadas Google Meet',
+    ],
+  },
+  {
+    key: 'nutricao',
+    route: '/central-fitness/nutricao',
+    title: 'Nutrição',
+    shortTitle: 'Nutrição',
+    subtitle:
+      'Planos alimentares personalizados, distribuição de macronutrientes, orientações e ajustes contínuos.',
+    leadEmail: CENTRAL_AREA_LEADS.nutricao,
+    leadRoleTitle: 'Responsável Técnico · Nutrição',
+    highlights: [
+      'Planos alimentares com metas de calorias e macros',
+      'Protocolos nutricionais e hidratação diária',
+      'Histórico de atualizações e observações clínicas',
+      'Consultorias individuais pelo Google Meet',
+    ],
+  },
+  {
+    key: 'marketing',
+    route: '/central-fitness/marketing',
+    title: 'Digital Fitness',
+    shortTitle: 'Digital Fitness',
+    subtitle:
+      'Posicionamento digital, Instagram, captação de alunos, vendas de consultorias e crescimento de faturamento.',
+    leadEmail: CENTRAL_AREA_LEADS.marketing,
+    leadRoleTitle: 'Responsável · Digital Fitness',
+    highlights: [
+      'Estratégias para Instagram e criação de conteúdo fitness',
+      'Posicionamento de autoridade e captação de alunos',
+      'Scripts de vendas de consultorias e mentorias',
+      'Aulas exclusivas e empreendedorismo fitness',
+    ],
+  },
+];
+
+export const MARKETING_TOPICS = [
+  'Marketing Digital Fitness',
+  'Instagram & Redes Sociais',
+  'Posicionamento & Autoridade',
+  'Captação de Novos Alunos',
+  'Vendas de Consultorias',
+  'Criação de Conteúdo',
+  'Crescimento & Faturamento',
+  'Empreendedorismo Fitness',
+] as const;
+
+export function resolveUserCentralLeadArea(
+  email: string | null | undefined,
+  emailVerified: boolean
+): CentralLeadArea | null {
+  if (!emailVerified || !email) return null;
+  const clean = email.trim().toLowerCase();
+  if (clean === CENTRAL_AREA_LEADS.treinamento) return 'treinamento';
+  if (clean === CENTRAL_AREA_LEADS.nutricao) return 'nutricao';
+  if (clean === CENTRAL_AREA_LEADS.marketing) return 'marketing';
+  return null;
+}
+
+export function canManageCentralArea(
+  email: string | null | undefined,
+  emailVerified: boolean,
+  isAdmin: boolean,
+  area: CentralLeadArea
+): boolean {
+  if (!emailVerified) return false;
+  if (isAdmin) return true;
+  return resolveUserCentralLeadArea(email, emailVerified) === area;
+}
+
+export function isValidGoogleMeetUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return true; // Optional when slot is pending link
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'meet.google.com' &&
+      parsed.pathname.length > 1
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface EvolutionComparable {
+  recordedDate: string;
+  weightKg?: number;
+  bodyFatPct?: number;
+  waistCm?: number;
+  chestCm?: number;
+  armCm?: number;
+  thighCm?: number;
+}
+
+export interface EvolutionDeltaSummary {
+  daysBetween: number | null;
+  weightDiff: number | null;
+  bodyFatDiff: number | null;
+  waistDiff: number | null;
+  chestDiff: number | null;
+  armDiff: number | null;
+  thighDiff: number | null;
+}
+
+function round1(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
+export function computeEvolutionDelta(
+  baseline: EvolutionComparable,
+  current: EvolutionComparable
+): EvolutionDeltaSummary {
+  const t1 = Date.parse(baseline.recordedDate);
+  const t2 = Date.parse(current.recordedDate);
+  const daysBetween =
+    !Number.isNaN(t1) && !Number.isNaN(t2)
+      ? Math.round((t2 - t1) / (1000 * 60 * 60 * 24))
+      : null;
+
+  const diffOpt = (a?: number, b?: number): number | null => {
+    if (typeof a !== 'number' || typeof b !== 'number') return null;
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    return round1(b - a);
+  };
+
+  return {
+    daysBetween,
+    weightDiff: diffOpt(baseline.weightKg, current.weightKg),
+    bodyFatDiff: diffOpt(baseline.bodyFatPct, current.bodyFatPct),
+    waistDiff: diffOpt(baseline.waistCm, current.waistCm),
+    chestDiff: diffOpt(baseline.chestCm, current.chestCm),
+    armDiff: diffOpt(baseline.armCm, current.armCm),
+    thighDiff: diffOpt(baseline.thighCm, current.thighCm),
+  };
+}
+

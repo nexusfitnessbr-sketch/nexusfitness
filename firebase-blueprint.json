@@ -447,6 +447,270 @@
         }
       },
       "required": ["type", "status", "message", "itemCount", "createdAt"]
+    },
+    "CentralMembership": {
+      "title": "CentralMembership",
+      "description": "Student enrollment and area-specific access entitlements in Central Fitness.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "goal": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "treinamentoEnabled": { "type": "boolean" },
+        "nutricaoEnabled": { "type": "boolean" },
+        "marketingEnabled": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "treinamentoEnabled",
+        "nutricaoEnabled",
+        "marketingEnabled",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TrainingProtocol": {
+      "title": "TrainingProtocol",
+      "description": "Personalized workout sheet and individual training protocol assigned to a student.",
+      "type": "object",
+      "properties": {
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "objective": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "splitLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "weeklyFrequency": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "exercisesText": { "type": "string", "minLength": 5, "maxLength": 6000 },
+        "professionalNotes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "leadEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "studentUid",
+        "studentName",
+        "title",
+        "objective",
+        "splitLabel",
+        "weeklyFrequency",
+        "exercisesText",
+        "status",
+        "leadEmail",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EvolutionEntry": {
+      "title": "EvolutionEntry",
+      "description": "Student physical evolution progress check-in with protected photo and metrics.",
+      "type": "object",
+      "properties": {
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "recordedDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "poseLabel": { "type": "string", "enum": ["Frente", "Costas", "Lateral", "Outro"] },
+        "weightKg": { "type": "number" },
+        "bodyFatPct": { "type": "number" },
+        "waistCm": { "type": "number" },
+        "chestCm": { "type": "number" },
+        "armCm": { "type": "number" },
+        "thighCm": { "type": "number" },
+        "photoUrl": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "storagePath": { "type": "string", "minLength": 5, "maxLength": 300 },
+        "studentNotes": { "type": "string", "maxLength": 1200 },
+        "professionalNotes": { "type": "string", "maxLength": 2000 },
+        "reviewedBy": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "studentUid",
+        "studentName",
+        "recordedDate",
+        "poseLabel",
+        "photoUrl",
+        "storagePath",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NutritionPlan": {
+      "title": "NutritionPlan",
+      "description": "Personalized meal plan and nutritional protocol assigned to a student.",
+      "type": "object",
+      "properties": {
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "caloriesTarget": { "type": "integer" },
+        "proteinGrams": { "type": "integer" },
+        "carbsGrams": { "type": "integer" },
+        "fatsGrams": { "type": "integer" },
+        "hydrationLiters": { "type": "number" },
+        "mealsText": { "type": "string", "minLength": 5, "maxLength": 6000 },
+        "guidelinesText": { "type": "string", "maxLength": 3000 },
+        "supplementsText": { "type": "string", "maxLength": 2000 },
+        "professionalNotes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "leadEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "studentUid",
+        "studentName",
+        "title",
+        "caloriesTarget",
+        "proteinGrams",
+        "carbsGrams",
+        "fatsGrams",
+        "hydrationLiters",
+        "mealsText",
+        "status",
+        "leadEmail",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MarketingMaterial": {
+      "title": "MarketingMaterial",
+      "description": "Exclusive marketing, sales, positioning, and entrepreneurship training material.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "format": { "type": "string", "enum": ["Aula", "Framework", "Roteiro", "Checklist", "Mentoria"] },
+        "summary": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "content": { "type": "string", "minLength": 10, "maxLength": 8000 },
+        "resourceUrl": { "type": "string", "maxLength": 500 },
+        "visibility": { "type": "string", "enum": ["enrolled", "public"] },
+        "leadEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "topic",
+        "format",
+        "summary",
+        "content",
+        "visibility",
+        "leadEmail",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MeetConsultation": {
+      "title": "MeetConsultation",
+      "description": "Scheduled 1-on-1 consultation or mentoring session with Google Meet link.",
+      "type": "object",
+      "properties": {
+        "area": { "type": "string", "enum": ["treinamento", "nutricao", "marketing"] },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "scheduledFor": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "durationMinutes": { "type": "integer" },
+        "meetUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["scheduled", "completed", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "leadEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "area",
+        "studentUid",
+        "studentName",
+        "title",
+        "scheduledFor",
+        "durationMinutes",
+        "status",
+        "leadEmail",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -489,6 +753,30 @@
     "/syncLogs/{logId}": {
       "schema": { "$ref": "#/entities/SyncLog" },
       "description": "Integration and sync history logs."
+    },
+    "/centralMemberships/{memberId}": {
+      "schema": { "$ref": "#/entities/CentralMembership" },
+      "description": "Student profiles and area-specific access entitlements in Central Fitness."
+    },
+    "/trainingProtocols/{protocolId}": {
+      "schema": { "$ref": "#/entities/TrainingProtocol" },
+      "description": "Personalized workout sheets and individual training protocols."
+    },
+    "/evolutionEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/EvolutionEntry" },
+      "description": "Student physical evolution progress photos, body metrics, and professional observations."
+    },
+    "/nutritionPlans/{planId}": {
+      "schema": { "$ref": "#/entities/NutritionPlan" },
+      "description": "Personalized meal plans and individual nutrition protocols."
+    },
+    "/marketingMaterials/{materialId}": {
+      "schema": { "$ref": "#/entities/MarketingMaterial" },
+      "description": "Exclusive marketing, sales, and entrepreneurship lessons and frameworks."
+    },
+    "/meetConsultations/{consultationId}": {
+      "schema": { "$ref": "#/entities/MeetConsultation" },
+      "description": "Scheduled 1-on-1 consultations and mentoring sessions with Meet links."
     }
   }
 }
