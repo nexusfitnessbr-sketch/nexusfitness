@@ -32,6 +32,14 @@ export interface StorageDiagnostics {
   maxImagesPerPost: number;
 }
 
+export function getSupabaseApiConfig(): {
+  url: string;
+  serviceRoleKey: string;
+  bucket: string;
+} | null {
+  return getSupabaseStorageConfig();
+}
+
 function getSupabaseStorageConfig(): {
   url: string;
   serviceRoleKey: string;

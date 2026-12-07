@@ -415,11 +415,26 @@ export function detectImageMagicBytes(bytes: Uint8Array): {
 
 export type CentralLeadArea = 'treinamento' | 'nutricao' | 'marketing';
 
+// LEGADO: e-mails fixos dos responsáveis atuais. A fonte de verdade é o
+// documento Firestore centralStaff/{email} (ver resolveCentralLeadAreaFromStaff
+// e firestore.rules). Manter este mapa apenas como fallback até a seed de
+// centralStaff estar aplicada e confirmada em produção.
 export const CENTRAL_AREA_LEADS: Record<CentralLeadArea, string> = {
   treinamento: 'wsoaresdeoliveira18@gmail.com',
   nutricao: 'douglaseduardo104@gmail.com',
   marketing: 'matheusharry201@gmail.com',
 };
+
+export function resolveCentralLeadAreaFromStaff(staff: {
+  area?: unknown;
+  active?: unknown;
+} | null | undefined): CentralLeadArea | null {
+  if (!staff || staff.active !== true) return null;
+  if (staff.area === 'treinamento' || staff.area === 'nutricao' || staff.area === 'marketing') {
+    return staff.area;
+  }
+  return null;
+}
 
 export interface CentralAreaMeta {
   key: CentralLeadArea;

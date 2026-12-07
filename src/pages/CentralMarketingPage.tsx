@@ -22,6 +22,8 @@ import {
   serverTimestamp,
   where,
 } from 'firebase/firestore';
+import { AreaPricingSection } from '../components/central/AreaPricingSection';
+import { AreaSalesPanel } from '../components/central/AreaSalesPanel';
 import { MeetConsultationPanel } from '../components/central/MeetConsultationPanel';
 import { useAuth } from '../context/AuthContext';
 import { useCentralMembership } from '../hooks/useCentralMembership';
@@ -276,6 +278,8 @@ export function CentralMarketingPage({
         </button>
       </div>
 
+      {canManage && <AreaSalesPanel area="marketing" title="Digital Fitness" />}
+
       {activeTab === 'materiais' && (
         <section className="space-y-6">
           {!hasEnrolledAccess && (
@@ -313,6 +317,10 @@ export function CentralMarketingPage({
                 </button>
               ) : null}
             </div>
+          )}
+
+          {!hasEnrolledAccess && (
+            <AreaPricingSection area="marketing" title="Digital Fitness" />
           )}
 
           {/* Filters & Publish Button */}

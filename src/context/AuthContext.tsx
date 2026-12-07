@@ -21,6 +21,7 @@ import {
   doc,
   getDoc,
   serverTimestamp,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -34,6 +35,7 @@ import {
 import type { CentralAreaKey, UserProfile } from '../types/nexus';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
+  resolveCentralLeadAreaFromStaff,
   resolveUserCentralLeadArea,
 } from '../utils/nexusLogic';
 
@@ -108,6 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [staffLeadArea, setStaffLeadArea] = useState<CentralAreaKey | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [meetAccessToken, setMeetAccessToken] = useState<string | null>(
     () => inMemoryMeetToken
@@ -139,6 +142,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const adminFlag = isBootstrapAdmin || isExplicitAdmin;
+
+    // Responsável de área: fonte de verdade é centralStaff/{email}.
+    // Fallback para o mapa legado de e-mails, caso o documento ainda
+    // não exista (antes da seed).
+    if (firebaseUser.emailVerified) {
+      try {
+        const staffSnap = await getDoc(doc(db, 'centralStaff', email));
+        const staffArea = resolveCentralLeadAreaFromStaff(
+          staffSnap.exists() ? (staffSnap.data() as { area?: unknown; active?: unknown }) : null
+        );
+        setStaffLeadArea(staffArea);
+        if (staffSnap.exists() && staffSnap.data()?.uid !== uid) {
+          try {
+            await updateDoc(doc(db, 'centralStaff', email), {
+              uid,
+              updatedAt: serverTimestamp(),
+            });
+          } catch {
+            // Registro do uid é opcional; não bloqueia o login.
+          }
+        }
+      } catch {
+        setStaffLeadArea(null);
+      }
+    } else {
+      setStaffLeadArea(null);
+    }
 
     const userDocRef = doc(db, 'users', uid);
     const publicDocRef = doc(db, 'publicProfiles', uid);
@@ -220,6 +250,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setMeetAccountEmail(null);
         setProfile(null);
         setIsAdmin(false);
+        setStaffLeadArea(null);
         setAuthReady(true);
         return;
       }
@@ -379,10 +410,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return auth.currentUser.getIdToken();
   };
 
-  const centralLeadArea = resolveUserCentralLeadArea(
-    user?.email,
-    Boolean(user?.emailVerified)
-  );
+  // centralStaff (documento) tem prioridade; o mapa legado de e-mails
+  // só vale quando o documento ainda não existe.
+  const centralLeadArea =
+    staffLeadArea ??
+    resolveUserCentralLeadArea(user?.email, Boolean(user?.emailVerified));
 
   const value: AuthContextValue = {
     user,

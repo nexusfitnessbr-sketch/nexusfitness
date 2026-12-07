@@ -26,6 +26,8 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { AreaPricingSection } from '../components/central/AreaPricingSection';
+import { AreaSalesPanel } from '../components/central/AreaSalesPanel';
 import { MeetConsultationPanel } from '../components/central/MeetConsultationPanel';
 import { ProtectedEvolutionImage } from '../components/central/ProtectedEvolutionImage';
 import { useAuth } from '../context/AuthContext';
@@ -528,6 +530,9 @@ export function CentralTreinamentoPage({
           >
             Entrar na Conta
           </button>
+          <div className="text-left mt-4">
+            <AreaPricingSection area="treinamento" title="Treinamento" />
+          </div>
         </div>
       ) : !membershipLoading && !hasStudentAccess ? (
         <div className="nexus-glass rounded-2xl p-8 text-center space-y-4">
@@ -549,9 +554,13 @@ export function CentralTreinamentoPage({
               Ativar Minha Ficha de Aluno
             </button>
           )}
+          <div className="text-left">
+            <AreaPricingSection area="treinamento" title="Treinamento" />
+          </div>
         </div>
       ) : (
         <>
+          {canManage && <AreaSalesPanel area="treinamento" title="Treinamento" />}
           {errorMsg && (
             <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
               {errorMsg}

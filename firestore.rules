@@ -39,11 +39,20 @@ service cloud.firestore {
       );
     }
 
+    // Responsável de área: fonte de verdade é o documento
+    // centralStaff/{email} (area + active). Os e-mails fixos abaixo são
+    // apenas fallback legado, para os responsáveis já cadastrados
+    // continuarem funcionando antes da seed de centralStaff.
     function isAreaLead(area) {
       return isVerified() && (
         (area == 'treinamento' && request.auth.token.email == 'wsoaresdeoliveira18@gmail.com') ||
         (area == 'nutricao' && request.auth.token.email == 'douglaseduardo104@gmail.com') ||
-        (area == 'marketing' && request.auth.token.email == 'matheusharry201@gmail.com')
+        (area == 'marketing' && request.auth.token.email == 'matheusharry201@gmail.com') ||
+        (
+          exists(/databases/$(database)/documents/centralStaff/$(request.auth.token.email))
+          && get(/databases/$(database)/documents/centralStaff/$(request.auth.token.email)).data.area == area
+          && get(/databases/$(database)/documents/centralStaff/$(request.auth.token.email)).data.active == true
+        )
       );
     }
 
@@ -222,6 +231,22 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // centralStaff: documento por responsável, id = e-mail em minúsculas.
+    // É a fonte de verdade de quem gerencia cada área; o e-mail fixo em
+    // isAreaLead() é apenas fallback legado.
+    function isValidCentralStaff(data, staffEmail) {
+      return data.keys().hasAll(['email', 'area', 'active', 'grantedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'uid', 'displayName', 'area', 'active', 'grantedBy', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email == staffEmail && data.email.size() >= 3 && data.email.size() <= 254
+        && data.area in ['treinamento', 'nutricao', 'marketing']
+        && data.active is bool
+        && (!('uid' in data) || (data.uid is string && isValidId(data.uid)))
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60))
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidTrainingProtocol(data) {
       return data.keys().hasAll(['studentUid', 'studentName', 'title', 'objective', 'splitLabel', 'weeklyFrequency', 'exercisesText', 'status', 'leadEmail', 'authorId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['studentUid', 'studentName', 'title', 'objective', 'splitLabel', 'weeklyFrequency', 'exercisesText', 'professionalNotes', 'status', 'leadEmail', 'authorId', 'createdAt', 'updatedAt'])
@@ -383,6 +408,30 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // Responsáveis técnicos por área (id = e-mail em minúsculas).
+    // Só o admin global cria, edita e desativa; o próprio responsável
+    // lê o próprio documento e pode registrar o próprio uid no 1º login.
+    match /centralStaff/{staffEmail} {
+      allow get: if isValidId(staffEmail) && (request.auth.token.email == staffEmail || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidCentralStaff(incoming(), staffEmail)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(staffEmail) && (
+        (isAdmin() && isValidCentralStaff(incoming(), staffEmail)
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time)
+        || (request.auth.token.email == staffEmail
+          && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'updatedAt'])
+          && incoming().email == existing().email
+          && incoming().area == existing().area
+          && incoming().active == existing().active
+          && incoming().updatedAt == request.time)
+      );
+      allow delete: if isAdmin() && isValidId(staffEmail);
     }
 
     match /chatMessages/{messageId} {

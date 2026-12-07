@@ -9,6 +9,7 @@ import {
   ADMIN_BOOTSTRAP_EMAIL,
   CENTRAL_AREA_LEADS,
   NEWS_REFRESH_INTERVAL_MS,
+  resolveCentralLeadAreaFromStaff,
 } from '../src/utils/nexusLogic.ts';
 import {
   categorizeVideosWithAI,
@@ -27,6 +28,7 @@ import {
   uploadOfficialPostImages,
 } from './storage.ts';
 import { getDailyBibleVerse } from './votd.ts';
+import { registerPaymentRoutes } from './payments.ts';
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -106,6 +108,7 @@ export interface AuthedRequest extends Request {
   adminUser?: {
     uid: string;
     email: string;
+    token?: string;
   };
   verifiedUser?: {
     uid: string;
@@ -161,7 +164,38 @@ async function getCallerMembershipInFirestore(
   }
 }
 
-async function requireVerifiedUser(req: AuthedRequest, res: Response, next: NextFunction) {
+async function getCallerStaffArea(
+  email: string,
+  idToken: string
+): Promise<'treinamento' | 'nutricao' | 'marketing' | null> {
+  if (!fbConfig) return null;
+  const dbId = fbConfig.firestoreDatabaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fbConfig.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents/centralStaff/${encodeURIComponent(
+    email.toLowerCase()
+  )}`;
+  try {
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as {
+      fields?: {
+        area?: { stringValue?: string };
+        active?: { booleanValue?: boolean };
+      };
+    };
+    return resolveCentralLeadAreaFromStaff({
+      area: json.fields?.area?.stringValue,
+      active: json.fields?.active?.booleanValue,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function requireVerifiedUser(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!fbConfig) {
     res.status(503).json({ error: 'Firebase não configurado no servidor.' });
     return;
@@ -173,6 +207,12 @@ async function requireVerifiedUser(req: AuthedRequest, res: Response, next: Next
     return;
   }
   try {
+    const adminReady = await ensureFirebaseAdmin();
+    if (!adminReady) {
+      res.status(503).json({ error: 'Firebase não configurado no servidor.' });
+      return;
+    }
+    const { getAuth } = await import('firebase-admin/auth');
     const decoded = await getAuth().verifyIdToken(token);
     if (!decoded.email_verified || !decoded.email) {
       res.status(403).json({ error: 'Conta sem e-mail verificado.' });
@@ -181,14 +221,18 @@ async function requireVerifiedUser(req: AuthedRequest, res: Response, next: Next
     const cleanEmail = decoded.email.trim().toLowerCase();
     const isBootstrap = cleanEmail === ADMIN_BOOTSTRAP_EMAIL;
     const isAdmin = isBootstrap || (await isCallerAdminInFirestore(decoded.uid, token));
+    // centralStaff (documento) tem prioridade; o mapa legado de e-mails
+    // só vale quando o documento ainda não existe.
+    const staffArea = await getCallerStaffArea(cleanEmail, token);
     const leadArea =
-      cleanEmail === CENTRAL_AREA_LEADS.treinamento
+      staffArea ??
+      (cleanEmail === CENTRAL_AREA_LEADS.treinamento
         ? 'treinamento'
         : cleanEmail === CENTRAL_AREA_LEADS.nutricao
           ? 'nutricao'
           : cleanEmail === CENTRAL_AREA_LEADS.marketing
             ? 'marketing'
-            : null;
+            : null);
 
     req.verifiedUser = {
       uid: decoded.uid,
@@ -203,7 +247,7 @@ async function requireVerifiedUser(req: AuthedRequest, res: Response, next: Next
   }
 }
 
-async function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+export async function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!fbConfig) {
     res.status(503).json({ error: 'Firebase não configurado no servidor.' });
     return;
@@ -233,7 +277,7 @@ async function requireAdmin(req: AuthedRequest, res: Response, next: NextFunctio
       res.status(403).json({ error: 'Acesso restrito a administradores da NEXUSFIT.' });
       return;
     }
-    req.adminUser = { uid: decoded.uid, email: decoded.email };
+    req.adminUser = { uid: decoded.uid, email: decoded.email, token };
     next();
   } catch {
     res.status(401).json({ error: 'Sessão inválida ou expirada.' });
@@ -725,6 +769,13 @@ export function createApiRouter(): express.Router {
       res.json({ ok: true, deleted });
     }
   );
+
+  // --- Pagamentos: produtos, checkout e painéis por área (server/payments.ts) ---
+  registerPaymentRoutes(router, {
+    requireVerifiedUser,
+    requireAdmin,
+    firebaseProjectId: fbConfig?.projectId,
+  });
 
   return router;
 }

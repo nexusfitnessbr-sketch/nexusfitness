@@ -21,6 +21,8 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { AreaPricingSection } from '../components/central/AreaPricingSection';
+import { AreaSalesPanel } from '../components/central/AreaSalesPanel';
 import { MeetConsultationPanel } from '../components/central/MeetConsultationPanel';
 import { ProtectedEvolutionImage } from '../components/central/ProtectedEvolutionImage';
 import { useAuth } from '../context/AuthContext';
@@ -363,6 +365,9 @@ export function CentralNutricaoPage({
           >
             Entrar na Conta
           </button>
+          <div className="text-left mt-4">
+            <AreaPricingSection area="nutricao" title="Nutrição" />
+          </div>
         </div>
       ) : !membershipLoading && !hasStudentAccess ? (
         <div className="nexus-glass rounded-2xl p-8 text-center space-y-4">
@@ -384,9 +389,13 @@ export function CentralNutricaoPage({
               Ativar Minha Ficha de Aluno
             </button>
           )}
+          <div className="text-left">
+            <AreaPricingSection area="nutricao" title="Nutrição" />
+          </div>
         </div>
       ) : (
         <>
+          {canManage && <AreaSalesPanel area="nutricao" title="Nutrição" />}
           {feedbackMsg && (
             <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
               {feedbackMsg}
