@@ -48,6 +48,12 @@ export function AreaPricingSection({ area, title }: { area: string; title: strin
                 <h3 className="font-bold text-white">{product.name}</h3>
                 {product.description && <p className="text-xs text-slate-300">{product.description}</p>}
                 <p className="text-lg font-bold text-emerald-400">{formatBRL(product.price)}</p>
+                {(product.max_installments ?? 1) > 1 && product.billing_type !== 'PIX' && (
+                  <p className="text-xs text-slate-300">
+                    ou em até {product.max_installments}x de{' '}
+                    {formatBRL(product.price / (product.max_installments ?? 1))} no cartão
+                  </p>
+                )}
                 <p className="text-[11px] text-slate-400">
                   {product.billing_type === 'PIX' ? 'Pagamento via Pix' : product.billing_type === 'CREDIT_CARD' ? 'Pagamento via cartão' : 'Pix ou cartão'}
                 </p>

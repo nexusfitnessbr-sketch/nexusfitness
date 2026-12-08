@@ -556,7 +556,7 @@ export function registerPaymentRoutes(
       price: parsed.data.price,
       billing_type: parsed.data.billing_type,
       max_installments:
-        parsed.data.max_installments ?? (parsed.data.area === 'vip' ? 12 : 1),
+        parsed.data.max_installments ?? (parsed.data.area === 'vip' ? 12 : 7),
       active: parsed.data.active !== false,
     });
     if (!result.ok || !Array.isArray(result.data) || result.data.length === 0) {
