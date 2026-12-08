@@ -173,7 +173,6 @@ export function useCentralMembership() {
       const displayName = (
         profile?.displayName ||
         user.displayName ||
-        user.email?.split('@')[0] ||
         'Aluno NEXUSFIT'
       )
         .trim()

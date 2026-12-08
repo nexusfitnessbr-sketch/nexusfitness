@@ -227,13 +227,18 @@ export function validatePassword(password: string): { valid: boolean; message?: 
 }
 
 export function formatPortugueseDate(isoOrRssDate: string): string {
-  const ms = Date.parse(isoOrRssDate);
-  if (Number.isNaN(ms)) return isoOrRssDate;
+  // Data pura (YYYY-MM-DD) é data de calendário: monta no fuso local para
+  // não voltar um dia ao converter de UTC (ex.: Palavra do Dia).
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoOrRssDate.trim());
+  const date = dateOnly
+    ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+    : new Date(Date.parse(isoOrRssDate));
+  if (Number.isNaN(date.getTime())) return isoOrRssDate;
   return new Intl.DateTimeFormat('pt-BR', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
-  }).format(new Date(ms));
+  }).format(date);
 }
 
 export function formatTimeHHMM(ms: number): string {

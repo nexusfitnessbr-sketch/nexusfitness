@@ -187,7 +187,6 @@ export function CommunityChat({ onOpenAuth }: CommunityChatProps) {
       const authorName = (
         profile?.displayName ||
         user.displayName ||
-        user.email?.split('@')[0] ||
         'Membro NEXUSFIT'
       ).slice(0, 60);
 

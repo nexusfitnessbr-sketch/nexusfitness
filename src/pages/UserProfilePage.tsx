@@ -216,7 +216,7 @@ export function UserProfilePage({ onNavigate, onOpenAuth }: UserProfilePageProps
   const showVipBadge = effectiveVipEval.isVip;
 
   const displayName =
-    profile?.displayName || user?.displayName || user?.email?.split('@')[0] || 'Membro NEXUSFIT';
+    profile?.displayName || user?.displayName || 'Membro NEXUSFIT';
   const email = profile?.email || user?.email || '';
   const currentAvatar = profile?.photoURL || user?.photoURL || '';
   const roleLabel = isAdmin ? 'Administrador' : 'Membro da Comunidade';

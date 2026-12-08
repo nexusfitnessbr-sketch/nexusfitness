@@ -144,7 +144,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           displayName:
             overrides?.displayName ||
             firebaseUser.displayName ||
-            firebaseUser.email?.split('@')[0] ||
             'Membro NEXUSFIT',
           photoURL:
             overrides?.photoURL !== undefined
@@ -160,9 +159,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const syncUserDocuments = async (firebaseUser: User) => {
     const uid = firebaseUser.uid;
     const email = (firebaseUser.email || '').trim().toLowerCase();
+    // Nome público nunca deriva do e-mail: e-mail só é visível para administradores.
     const displayName = (
       firebaseUser.displayName ||
-      email.split('@')[0] ||
       'Membro NEXUSFIT'
     ).slice(0, 60);
     const photoURL = firebaseUser.photoURL?.trim();
