@@ -39,11 +39,12 @@ function mapDocToMembership(id: string, data: Record<string, unknown>): CentralM
 }
 
 export function useCentralMembership() {
-  const { user, profile, authReady, isAdmin, isVerified, centralLeadArea } = useAuth();
+  const { user, profile, authReady, isAdmin, isVerified, centralLeadArea, getIdToken } = useAuth();
   const [myMembership, setMyMembership] = useState<CentralMembershipItem | null>(null);
   const [students, setStudents] = useState<CentralMembershipItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [enrolling, setEnrolling] = useState(false);
+  const [paidAreas, setPaidAreas] = useState<CentralAreaKey[]>([]);
 
   const isStaff = Boolean(isVerified && (isAdmin || centralLeadArea !== null));
 
@@ -52,22 +53,68 @@ export function useCentralMembership() {
     if (!user || !isVerified) {
       setMyMembership(null);
       setStudents([]);
+      setPaidAreas([]);
       setLoading(false);
       return;
     }
 
     setLoading(true);
+    let base: CentralMembershipItem | null = null;
     try {
       const mySnap = await getDoc(doc(db, 'centralMemberships', user.uid));
       if (mySnap.exists()) {
-        setMyMembership(
-          mapDocToMembership(mySnap.id, mySnap.data() as Record<string, unknown>)
-        );
-      } else {
-        setMyMembership(null);
+        base = mapDocToMembership(mySnap.id, mySnap.data() as Record<string, unknown>);
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, `centralMemberships/${user.uid}`);
+    }
+
+    // Pedidos pagos no site (Supabase) liberam a área mesmo sem o
+    // responsável ter marcado o acesso no Firestore ainda. O preço e a
+    // área vêm do pedido; nunca confiamos no que o navegador afirma.
+    let paid: CentralAreaKey[] = [];
+    try {
+      const token = await getIdToken();
+      if (token) {
+        const resp = await fetch('/api/orders/mine', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as { paidAreas?: unknown };
+          const list = Array.isArray(data.paidAreas) ? data.paidAreas : [];
+          paid = list.filter(
+            (a): a is CentralAreaKey =>
+              a === 'treinamento' || a === 'nutricao' || a === 'marketing'
+          );
+        }
+      }
+    } catch {
+      // Sem acesso ao servidor de pedidos, vale só o Firestore.
+    }
+    setPaidAreas(paid);
+
+    if (base) {
+      setMyMembership({
+        ...base,
+        treinamentoEnabled: base.treinamentoEnabled || paid.includes('treinamento'),
+        nutricaoEnabled: base.nutricaoEnabled || paid.includes('nutricao'),
+        marketingEnabled: base.marketingEnabled || paid.includes('marketing'),
+      });
+    } else if (paid.length > 0) {
+      setMyMembership({
+        uid: user.uid,
+        email: (user.email || '').trim().toLowerCase(),
+        displayName: (profile?.displayName || user.displayName || 'Aluno NEXUSFIT').slice(0, 60),
+        photoURL: profile?.photoURL || user.photoURL || undefined,
+        treinamentoEnabled: paid.includes('treinamento'),
+        nutricaoEnabled: paid.includes('nutricao'),
+        marketingEnabled: paid.includes('marketing'),
+        active: true,
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+      });
+    } else {
+      setMyMembership(null);
     }
 
     if (isStaff) {
@@ -89,7 +136,7 @@ export function useCentralMembership() {
     }
 
     setLoading(false);
-  }, [authReady, isStaff, isVerified, user]);
+  }, [authReady, getIdToken, isStaff, isVerified, profile?.displayName, profile?.photoURL, user]);
 
   useEffect(() => {
     void reloadMembership();
@@ -185,6 +232,7 @@ export function useCentralMembership() {
     loading,
     enrolling,
     isStaff,
+    paidAreas,
     reloadMembership,
     registerMyMembership,
     toggleStudentAreaAccess,
