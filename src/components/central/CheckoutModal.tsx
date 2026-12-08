@@ -3,7 +3,7 @@
 // O número do cartão NUNCA é salvo no nosso banco: ele só transita (HTTPS)
 // até a Edge Function create-payment, que o repassa ao Asaas na criação
 // da cobrança. O preço vem do servidor, nunca do navegador.
-import { CheckCircle2, Copy, CreditCard, Loader2, QrCode, ShieldCheck, X } from 'lucide-react';
+import { CheckCircle2, Copy, CreditCard, Loader2, Lock, QrCode, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { buildInstallmentOptions } from '../../utils/nexusLogic';
@@ -31,7 +31,7 @@ function formatBRL(value: number): string {
 }
 
 export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
-  const { user } = useAuth();
+  const { user, authReady, getIdToken, signInWithGoogle } = useAuth();
   const cardAvailable = product.billing_type === 'CREDIT_CARD' || product.billing_type === 'BOTH';
   const pixAvailable = product.billing_type === 'PIX' || product.billing_type === 'BOTH';
   const maxInstallments =
@@ -108,6 +108,10 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
 
   const submit = async () => {
     if (busy) return; // anti duplo clique
+    if (!user) {
+      setError('Faça login para concluir a compra.');
+      return;
+    }
     setError(null);
     const cleanCpf = cpf.replace(/\D/g, '');
     if (name.trim().length < 2 || !email.includes('@') || cleanCpf.length !== 11) {
@@ -155,9 +159,18 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
           cpfCnpj: cleanCpf,
         };
       }
+      const idToken = await getIdToken();
+      if (!idToken) {
+        setError('Sua sessão expirou. Faça login novamente para concluir a compra.');
+        setBusy(false);
+        return;
+      }
       const resp = await fetch('/api/payments/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify(body),
       });
       const data = (await resp.json()) as {
@@ -232,7 +245,25 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
           </button>
         </div>
 
-        {step === 'form' && (
+        {authReady && !user ? (
+          <div className="space-y-4 text-center">
+            <Lock className="h-10 w-10 text-emerald-400 mx-auto" aria-hidden="true" />
+            <h3 className="font-bold text-white text-lg">Faça login para comprar</h3>
+            <p className="text-sm text-slate-300">
+              O checkout é liberado somente para usuários autenticados, para o acesso ser
+              vinculado à sua conta e liberado automaticamente após o pagamento.
+            </p>
+            <button
+              type="button"
+              onClick={() => void signInWithGoogle(true).catch(() => setError('Não foi possível entrar com o Google. Tente novamente.'))}
+              className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold uppercase tracking-wider text-slate-950 hover:bg-emerald-400"
+            >
+              Entrar com Google
+            </button>
+            {error && <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{error}</p>}
+            <button type="button" onClick={onClose} className="w-full rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-slate-300">Fechar</button>
+          </div>
+        ) : step === 'form' && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-2">
               {pixAvailable && (
@@ -301,11 +332,6 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
             )}
 
             {error && <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{error}</p>}
-            {!user && (
-              <p className="rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
-                Você não está logado. Para o acesso ser liberado automaticamente, entre na sua conta antes de comprar — ou use aqui o mesmo e-mail da sua conta e entre depois da compra.
-              </p>
-            )}
             <button type="button" onClick={() => void submit()} disabled={busy} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold uppercase tracking-wider text-slate-950 hover:bg-emerald-400 disabled:opacity-60">
               {busy ? <Loader2 className="h-4 w-4 animate-spin inline mr-2" aria-hidden="true" /> : null}
               {billingType === 'PIX'
@@ -361,7 +387,7 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
             <CheckCircle2 className="h-12 w-12 text-emerald-400 mx-auto" aria-hidden="true" />
             <h3 className="font-bold text-white text-lg">Pagamento confirmado!</h3>
             <p className="text-sm text-slate-300">
-              Seu acesso a {product.name} será liberado. Se já estiver logado, recarregue a página da Central; caso contrário, entre com o mesmo e-mail usado na compra.
+              Seu acesso a {product.name} foi liberado na sua conta. Recarregue a página da Central para ver tudo desbloqueado.
             </p>
             <button type="button" onClick={onClose} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold uppercase text-slate-950 hover:bg-emerald-400">Continuar</button>
           </div>

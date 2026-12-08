@@ -301,8 +301,14 @@ export function registerPaymentRoutes(
     user_id: z.string().min(3).max(128).optional(),
   });
 
-  router.post('/payments/create', async (req, res) => {
+  // Checkout SOMENTE para usuário autenticado: sem login, sem pagamento.
+  router.post('/payments/create', requireSignedInUser, async (req: AuthedRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const actor = req.signedInUser;
+    if (!actor) {
+      res.status(401).json({ error: 'Faça login para concluir a compra.' });
+      return;
+    }
     const parsed = createPaymentSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Dados do checkout inválidos. Confira nome, e-mail e CPF.' });
@@ -323,6 +329,8 @@ export function registerPaymentRoutes(
     const checkoutPayload: Record<string, unknown> = {
       ...parsed.data,
       product_id: targetProductId,
+      // O dono do pedido é sempre o usuário autenticado (nunca o body).
+      user_id: actor.uid,
     };
     if (
       parsed.data.billingType === 'CREDIT_CARD' &&
