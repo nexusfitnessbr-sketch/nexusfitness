@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { createPublicKey, createVerify } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -77,31 +78,69 @@ function loadFirebaseConfig(): FirebaseAppletConfig | null {
 
 const fbConfig = loadFirebaseConfig();
 
-// firebase-admin NÃO é importado no topo do arquivo de propósito:
-// ele depende de jwks-rsa, que faz require() de um módulo ESM (jose),
-// e isso derruba a função no Node do Vercel com ERR_REQUIRE_ESM
-// antes mesmo de qualquer rota responder. Ele só é carregado sob
-// demanda, dentro de requireAdmin(), e as rotas públicas (news, votd,
-// vídeos, health) nunca o carregam.
-let firebaseAdminReady = false;
-let firebaseAdminFailed = false;
+// Verificação do token Firebase SEM firebase-admin: o Admin SDK depende
+// de jwks-rsa, que faz require() do módulo ESM `jose`, e o Node do
+// Vercel derruba isso com ERR_REQUIRE_ESM — foi exatamente o erro que
+// quebrou /api/admin/* e /api/orders/mine em produção (o token do
+// usuário estava certo; quem falhava era a verificação). Aqui o JWT
+// RS256 é verificado à mão com node:crypto e as chaves públicas do
+// Google (JWKS), sem nenhuma dependência nova.
+const GOOGLE_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 
-async function ensureFirebaseAdmin(): Promise<boolean> {
-  if (!fbConfig) return false;
-  if (firebaseAdminReady) return true;
-  if (firebaseAdminFailed) return false;
-  try {
-    const adminApp = await import('firebase-admin/app');
-    if (!adminApp.getApps().length) {
-      adminApp.initializeApp({ projectId: fbConfig.projectId });
-    }
-    firebaseAdminReady = true;
-    return true;
-  } catch (err) {
-    console.error('Firebase Admin não inicializou no servidor:', err);
-    firebaseAdminFailed = true;
-    return false;
+interface FirebaseIdTokenClaims {
+  uid: string;
+  email: string;
+  email_verified: boolean;
+}
+
+let jwksCache: { keys: Record<string, unknown>[]; fetchedAt: number } | null = null;
+
+async function fetchGoogleJwks(): Promise<Record<string, unknown>[]> {
+  const now = Date.now();
+  if (jwksCache && now - jwksCache.fetchedAt < 60 * 60 * 1000) return jwksCache.keys;
+  const resp = await fetch(GOOGLE_JWKS_URL, { signal: AbortSignal.timeout(8000) });
+  if (!resp.ok) throw new Error(`JWKS do Google respondeu ${resp.status}`);
+  const data = (await resp.json()) as { keys?: Record<string, unknown>[] };
+  const keys = Array.isArray(data.keys) ? data.keys : [];
+  if (!keys.length) throw new Error('JWKS do Google veio sem chaves');
+  jwksCache = { keys, fetchedAt: now };
+  return keys;
+}
+
+function decodeBase64UrlJson(part: string): Record<string, unknown> {
+  return JSON.parse(Buffer.from(part, 'base64url').toString('utf-8')) as Record<string, unknown>;
+}
+
+async function verifyFirebaseIdToken(token: string): Promise<FirebaseIdTokenClaims> {
+  if (!fbConfig) throw new Error('Firebase não configurado no servidor.');
+  const parts = token.split('.');
+  if (parts.length !== 3) throw new Error('Token malformado.');
+  const header = decodeBase64UrlJson(parts[0]);
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('Token sem alg RS256 ou sem kid.');
   }
+  const payload = decodeBase64UrlJson(parts[1]);
+  const keys = await fetchGoogleJwks();
+  const jwk = keys.find((k) => k.kid === header.kid);
+  if (!jwk) throw new Error('Chave pública do token não encontrada.');
+  const publicKey = createPublicKey({ key: jwk as never, format: 'jwk' });
+  const ok = createVerify('RSA-SHA256')
+    .update(`${parts[0]}.${parts[1]}`)
+    .verify(publicKey, Buffer.from(parts[2], 'base64url'));
+  if (!ok) throw new Error('Assinatura do token inválida.');
+  const issuer = `https://securetoken.google.com/${fbConfig.projectId}`;
+  if (payload.iss !== issuer) throw new Error('Token de outro projeto Firebase.');
+  if (payload.aud !== fbConfig.projectId) throw new Error('Token para outro projeto Firebase.');
+  const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+  if (!exp || exp * 1000 <= Date.now()) throw new Error('Token expirado.');
+  const sub = typeof payload.sub === 'string' ? payload.sub : '';
+  if (!sub) throw new Error('Token sem usuário.');
+  return {
+    uid: sub,
+    email: typeof payload.email === 'string' ? payload.email : '',
+    email_verified: payload.email_verified === true,
+  };
 }
 
 export interface AuthedRequest extends Request {
@@ -207,13 +246,7 @@ export async function requireVerifiedUser(req: AuthedRequest, res: Response, nex
     return;
   }
   try {
-    const adminReady = await ensureFirebaseAdmin();
-    if (!adminReady) {
-      res.status(503).json({ error: 'Firebase não configurado no servidor.' });
-      return;
-    }
-    const { getAuth } = await import('firebase-admin/auth');
-    const decoded = await getAuth().verifyIdToken(token);
+    const decoded = await verifyFirebaseIdToken(token);
     if (!decoded.email_verified || !decoded.email) {
       res.status(403).json({ error: 'Conta sem e-mail verificado.' });
       return;
@@ -266,13 +299,7 @@ export async function requireAdmin(req: AuthedRequest, res: Response, next: Next
   }
 
   try {
-    const adminReady = await ensureFirebaseAdmin();
-    if (!adminReady) {
-      res.status(503).json({ error: 'Firebase não configurado no servidor.' });
-      return;
-    }
-    const { getAuth } = await import('firebase-admin/auth');
-    const decoded = await getAuth().verifyIdToken(token);
+    const decoded = await verifyFirebaseIdToken(token);
     if (!decoded.email_verified || !decoded.email) {
       res.status(403).json({ error: 'Conta sem e-mail verificado.' });
       return;
@@ -285,7 +312,11 @@ export async function requireAdmin(req: AuthedRequest, res: Response, next: Next
     }
     req.adminUser = { uid: decoded.uid, email: decoded.email, token };
     next();
-  } catch {
+  } catch (err) {
+    console.error(
+      'verifyIdToken rejeitou o token:',
+      err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+    );
     res.status(401).json({ error: 'Sessão inválida ou expirada.' });
   }
 }
