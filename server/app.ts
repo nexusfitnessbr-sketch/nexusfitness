@@ -242,7 +242,13 @@ export async function requireVerifiedUser(req: AuthedRequest, res: Response, nex
       leadArea,
     };
     next();
-  } catch {
+  } catch (err) {
+    // Log de diagnóstico: nunca inclui o token. O motivo exato da
+    // rejeição (expirado, projeto diferente, assinatura) decide o conserto.
+    console.error(
+      'verifyIdToken rejeitou o token:',
+      err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+    );
     res.status(401).json({ error: 'Sessão inválida ou expirada.' });
   }
 }
