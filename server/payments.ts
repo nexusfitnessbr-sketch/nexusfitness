@@ -42,7 +42,7 @@ function supabaseConfig() {
 
 async function supabaseRest(
   path: string,
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   body?: unknown
 ): Promise<{ ok: boolean; status: number; data: unknown }> {
   const cfg = supabaseConfig();
@@ -320,7 +320,7 @@ export function registerPaymentRoutes(
       return;
     }
     // Verifica a área do produto antes de permitir a edição.
-    const existing = await supabaseRest(`products?select=id,area& id=eq.${id}`, 'GET');
+    const existing = await supabaseRest(`products?select=id,area&id=eq.${id}`, 'GET');
     if (!existing.ok || !Array.isArray(existing.data) || existing.data.length === 0) {
       res.status(404).json({ error: 'Produto não encontrado.' });
       return;
@@ -340,6 +340,49 @@ export function registerPaymentRoutes(
       return;
     }
     res.json({ product: publicProduct(result.data[0] as Record<string, unknown>) });
+  });
+
+  router.delete('/admin/products/:id', requireVerifiedUser, async (req: AuthedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const actor = req.verifiedUser;
+    if (!actor) {
+      res.status(401).json({ error: 'Sessão não autenticada.' });
+      return;
+    }
+    const id = String(req.params.id || '');
+    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+      res.status(400).json({ error: 'Produto inválido.' });
+      return;
+    }
+    // Verifica a área do produto antes de permitir a exclusão.
+    const existing = await supabaseRest(`products?select=id,area&id=eq.${id}`, 'GET');
+    if (!existing.ok || !Array.isArray(existing.data) || existing.data.length === 0) {
+      res.status(404).json({ error: 'Produto não encontrado.' });
+      return;
+    }
+    const area = String((existing.data[0] as Record<string, unknown>).area);
+    const scope = manageableArea(actor);
+    if (scope !== 'all' && scope !== area) {
+      res.status(403).json({ error: 'Você só pode excluir produtos da sua própria área.' });
+      return;
+    }
+    // Não apaga produto que já vendeu: o pedido precisa dele no histórico.
+    const linked = await supabaseRest(
+      `orders?select=id&product_id=eq.${id}&limit=1`,
+      'GET'
+    );
+    if (linked.ok && Array.isArray(linked.data) && linked.data.length > 0) {
+      res.status(409).json({
+        error: 'Não é possível excluir: já há pedidos deste produto. Desative-o em vez de excluir.',
+      });
+      return;
+    }
+    const result = await supabaseRest(`products?id=eq.${id}`, 'DELETE');
+    if (!result.ok) {
+      res.status(502).json({ error: 'Não foi possível excluir o produto.' });
+      return;
+    }
+    res.json({ deleted: true });
   });
 
   // --- Painel do responsável: pedidos da área dele ---

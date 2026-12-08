@@ -37,6 +37,8 @@ export function AreaSalesPanel({ area, title }: { area: string; title: string })
   const [error, setError] = useState<string | null>(null);
   const [editingPrice, setEditingPrice] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [newPrice, setNewPrice] = useState('');
   const [newBilling, setNewBilling] = useState<'PIX' | 'CREDIT_CARD' | 'BOTH'>('BOTH');
@@ -97,6 +99,26 @@ export function AreaSalesPanel({ area, title }: { area: string; title: string })
       setError(err instanceof Error ? err.message : 'Erro ao atualizar o preço.');
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const deleteProduct = async (product: CheckoutProduct) => {
+    setDeletingId(product.id);
+    setError(null);
+    try {
+      const headers = await authHeaders();
+      const resp = await fetch(`/api/admin/products/${product.id}`, {
+        method: 'DELETE',
+        headers,
+      });
+      const data = (await resp.json()) as { error?: string };
+      if (!resp.ok) throw new Error(data.error || 'Não foi possível excluir o produto.');
+      setProducts((prev) => prev.filter((p) => p.id !== product.id));
+      setConfirmingDelete(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao excluir o produto.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -164,6 +186,33 @@ export function AreaSalesPanel({ area, title }: { area: string; title: string })
                 >
                   Salvar preço
                 </button>
+                {confirmingDelete === product.id ? (
+                  <span className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={deletingId === product.id}
+                      onClick={() => void deleteProduct(product)}
+                      className="rounded-lg bg-rose-500 px-4 py-2 text-xs font-bold uppercase text-white hover:bg-rose-400 disabled:opacity-60"
+                    >
+                      Confirmar exclusão
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingDelete(null)}
+                      className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-bold uppercase text-slate-300"
+                    >
+                      Cancelar
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDelete(product.id)}
+                    className="rounded-lg border border-rose-500/50 px-4 py-2 text-xs font-bold uppercase text-rose-300 hover:bg-rose-500/10"
+                  >
+                    Excluir
+                  </button>
+                )}
               </div>
             ))}
             <div className="flex flex-col sm:flex-row gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
