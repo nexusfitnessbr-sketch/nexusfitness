@@ -24,7 +24,7 @@ interface CheckoutModalProps {
   onClose: () => void;
 }
 
-type Step = 'form' | 'pix' | 'success' | 'error';
+type Step = 'form' | 'pix' | 'processing' | 'success' | 'error';
 
 function formatBRL(value: number): string {
   return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -56,6 +56,7 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
   const [orderId, setOrderId] = useState('');
   const [pixPayload, setPixPayload] = useState('');
   const [pixImage, setPixImage] = useState('');
+  const [pixExpiration, setPixExpiration] = useState('');
   const [copied, setCopied] = useState(false);
   const pollRef = useRef<number | null>(null);
 
@@ -76,25 +77,37 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
   }, [cardAvailable, pixAvailable]);
 
   useEffect(() => {
-    if (step !== 'pix' || !orderId) return;
-    pollRef.current = window.setInterval(async () => {
+    if ((step !== 'pix' && step !== 'processing') || !orderId) return;
+    const check = async () => {
       try {
         const resp = await fetch(`/api/orders/${orderId}/status`);
         const data = (await resp.json()) as { status?: string };
-        if (data.status === 'PAID' || data.status === 'CONFIRMED') {
+        const status = String(data.status || '').toUpperCase();
+        if (status === 'PAID' || status === 'CONFIRMED' || status === 'RECEIVED') {
           if (pollRef.current) window.clearInterval(pollRef.current);
           setStep('success');
+        } else if (['OVERDUE', 'CANCELLED', 'REFUNDED', 'CHARGEBACK', 'FAILED'].includes(status)) {
+          if (pollRef.current) window.clearInterval(pollRef.current);
+          setError(
+            status === 'OVERDUE'
+              ? 'Este Pix venceu. Gere um novo Pix para concluir a compra.'
+              : 'Este pagamento foi cancelado ou estornado. Tente novamente.'
+          );
+          setStep('error');
         }
       } catch {
         // Continua tentando até o prazo do Pix.
       }
-    }, 5000);
+    };
+    void check();
+    pollRef.current = window.setInterval(check, 5000);
     return () => {
       if (pollRef.current) window.clearInterval(pollRef.current);
     };
   }, [step, orderId]);
 
   const submit = async () => {
+    if (busy) return; // anti duplo clique
     setError(null);
     const cleanCpf = cpf.replace(/\D/g, '');
     if (name.trim().length < 2 || !email.includes('@') || cleanCpf.length !== 11) {
@@ -153,7 +166,8 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
         order_id?: string;
         payment_id?: string;
         status?: string;
-        pix?: { payload?: string; encodedImage?: string };
+        already_paid?: boolean;
+        pix?: { payload?: string; encodedImage?: string; expirationDate?: string } | null;
         invoiceUrl?: string;
       };
       if (!resp.ok) {
@@ -162,13 +176,22 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
         return;
       }
       setOrderId(String(data.order_id || ''));
+      const status = String(data.status || '').toUpperCase();
+      if (status === 'PAID' || status === 'CONFIRMED' || status === 'RECEIVED' || data.already_paid) {
+        setStep('success');
+        return;
+      }
       if (billingType === 'PIX') {
         setPixPayload(String(data.pix?.payload || ''));
         setPixImage(String(data.pix?.encodedImage || ''));
+        setPixExpiration(String(data.pix?.expirationDate || ''));
         setStep('pix');
+      } else if (status === 'PENDING') {
+        // Cartão em análise pelo gateway: acompanha até confirmar ou recusar.
+        setStep('processing');
       } else {
-        // Cartão aprovado na hora pelo Asaas.
-        setStep('success');
+        setError('O pagamento não foi autorizado. Confira os dados do cartão ou tente outro meio de pagamento.');
+        setStep('error');
       }
     } catch {
       setError('Falha de conexão. Verifique sua internet e tente novamente.');
@@ -278,6 +301,11 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
             )}
 
             {error && <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{error}</p>}
+            {!user && (
+              <p className="rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+                Você não está logado. Para o acesso ser liberado automaticamente, entre na sua conta antes de comprar — ou use aqui o mesmo e-mail da sua conta e entre depois da compra.
+              </p>
+            )}
             <button type="button" onClick={() => void submit()} disabled={busy} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold uppercase tracking-wider text-slate-950 hover:bg-emerald-400 disabled:opacity-60">
               {busy ? <Loader2 className="h-4 w-4 animate-spin inline mr-2" aria-hidden="true" /> : null}
               {billingType === 'PIX'
@@ -295,19 +323,35 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
 
         {step === 'pix' && (
           <div className="space-y-4 text-center">
-            <h3 className="font-bold text-white">Pague com Pix</h3>
+            <h3 className="font-bold text-white">Pague com Pix · {formatBRL(product.price)}</h3>
             {pixImage ? (
               <img src={`data:image/png;base64,${pixImage}`} alt="QR Code do Pix" className="mx-auto h-56 w-56 rounded-xl bg-white p-2" />
             ) : (
               <p className="text-sm text-slate-300">QR Code indisponível — use o copia e cola abaixo.</p>
             )}
-            <p className="text-xs text-slate-400">Aguardando pagamento… assim que o Pix for confirmado, seu acesso é liberado.</p>
+            <p className="text-xs text-slate-400">
+              Status: aguardando pagamento. Assim que o Pix for confirmado, seu acesso é liberado automaticamente.
+              {pixExpiration
+                ? ` Este Pix vale até ${new Date(pixExpiration).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.`
+                : ''}
+            </p>
             <div className="rounded-xl border border-slate-700 bg-slate-950 p-3 text-left">
               <p className="break-all text-[11px] text-slate-300">{pixPayload}</p>
             </div>
             <button type="button" onClick={() => void copyPix()} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold uppercase text-slate-950 hover:bg-emerald-400">
               <Copy className="h-4 w-4 inline mr-2" aria-hidden="true" /> {copied ? 'Copiado!' : 'Copiar código Pix'}
             </button>
+            <button type="button" onClick={onClose} className="w-full rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-slate-300">Fechar</button>
+          </div>
+        )}
+
+        {step === 'processing' && (
+          <div className="space-y-4 text-center">
+            <Loader2 className="h-10 w-10 text-sky-400 mx-auto animate-spin" aria-hidden="true" />
+            <h3 className="font-bold text-white text-lg">Pagamento em análise</h3>
+            <p className="text-sm text-slate-300">
+              O gateway está confirmando seu cartão. Não feche esta janela — assim que confirmar, seu acesso é liberado automaticamente.
+            </p>
             <button type="button" onClick={onClose} className="w-full rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-slate-300">Fechar</button>
           </div>
         )}

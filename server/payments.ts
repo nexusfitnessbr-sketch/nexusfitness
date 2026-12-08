@@ -137,6 +137,7 @@ function publicOrder(row: Record<string, unknown>) {
     amount: Number(row.amount),
     status: String(row.status),
     invoice_url: row.invoice_url ? String(row.invoice_url) : null,
+    expires_at: row.expires_at ? String(row.expires_at) : null,
     created_at: String(row.created_at),
     paid_at: row.paid_at ? String(row.paid_at) : null,
   };
@@ -186,9 +187,17 @@ export function registerPaymentRoutes(
       'GET'
     );
     if (existing.ok && Array.isArray(existing.data) && existing.data.length > 0) {
-      return String((existing.data[0] as Record<string, unknown>).id);
+      const row = existing.data[0] as Record<string, unknown>;
+      const id = String(row.id);
+      if (row.active !== true) {
+        await supabaseRest(`products?id=eq.${encodeURIComponent(id)}`, 'PATCH', {
+          active: true,
+          updated_at: new Date().toISOString(),
+        }).catch(() => null);
+      }
+      return id;
     }
-    const inserted = await supabaseRest('products?on_conflict=id', 'POST', {
+    const basePayload = {
       id: NEXUS_VIP_PLAN.fallbackId,
       area: NEXUS_VIP_PLAN.area,
       owner_uid: 'system-nexusfit',
@@ -197,14 +206,29 @@ export function registerPaymentRoutes(
       description: NEXUS_VIP_PLAN.description,
       price: NEXUS_VIP_PLAN.price,
       billing_type: NEXUS_VIP_PLAN.billingType,
-      max_installments: NEXUS_VIP_PLAN.maxInstallments,
-      access_type: 'vip',
-      duration_days: 365,
       active: true,
-    }, { Prefer: 'resolution=merge-duplicates,return=representation' });
+    };
+    let inserted = await supabaseRest(
+      'products?on_conflict=id',
+      'POST',
+      {
+        ...basePayload,
+        max_installments: NEXUS_VIP_PLAN.maxInstallments,
+        access_type: 'vip',
+        duration_days: 365,
+      },
+      { Prefer: 'resolution=merge-duplicates,return=representation' }
+    );
+    if (!inserted.ok) {
+      // Banco ainda sem as colunas opcionais: grava só o essencial.
+      inserted = await supabaseRest('products?on_conflict=id', 'POST', basePayload, {
+        Prefer: 'resolution=merge-duplicates,return=representation',
+      });
+    }
     if (inserted.ok && Array.isArray(inserted.data) && inserted.data.length > 0) {
       return String((inserted.data[0] as Record<string, unknown>).id);
     }
+    console.error('ensureVipProductInSupabase falhou:', inserted.status, inserted.data);
     return null;
   }
 
@@ -387,10 +411,20 @@ export function registerPaymentRoutes(
       return;
     }
     const uidEncoded = encodeURIComponent(actor.uid);
-    const result = await supabaseRest(
-      `orders?select=id,product_id,area,customer_name,customer_email,billing_type,amount,status,created_at,paid_at&user_id=eq.${uidEncoded}&order=created_at.desc&limit=50`,
+    // Pedidos do usuário: pelo uid ou pelo e-mail verificado do token
+    // (compra feita deslogado libera o acesso ao entrar com o mesmo e-mail).
+    const emailEncoded = encodeURIComponent(actor.email.toLowerCase());
+    const orFilter = `or=(user_id.eq.${uidEncoded},customer_email.eq.${emailEncoded})`;
+    let result = await supabaseRest(
+      `orders?select=id,product_id,area,customer_name,customer_email,billing_type,amount,status,created_at,paid_at,expires_at&${orFilter}&order=created_at.desc&limit=50`,
       'GET'
     );
+    if (!result.ok) {
+      result = await supabaseRest(
+        `orders?select=id,product_id,area,customer_name,customer_email,billing_type,amount,status,created_at,paid_at&${orFilter}&order=created_at.desc&limit=50`,
+        'GET'
+      );
+    }
     const orders =
       result.ok && Array.isArray(result.data)
         ? (result.data as Record<string, unknown>[]).map(publicOrder)
@@ -398,14 +432,16 @@ export function registerPaymentRoutes(
     const paidStatuses = new Set(['PAID', 'CONFIRMED', 'RECEIVED']);
     const paidSet = new Set<string>();
     let hasPaidVipOrder = false;
+    const nowForOrders = Date.now();
     for (const o of orders) {
-      if (paidStatuses.has(o.status.toUpperCase())) {
-        if (o.area === 'vip') {
-          hasPaidVipOrder = true;
-          for (const a of AREAS) paidSet.add(a);
-        } else if (isArea(o.area)) {
-          paidSet.add(o.area);
-        }
+      if (!paidStatuses.has(o.status.toUpperCase())) continue;
+      // Acesso expirado não libera a área.
+      if (o.expires_at && Date.parse(o.expires_at) <= nowForOrders) continue;
+      if (o.area === 'vip') {
+        hasPaidVipOrder = true;
+        for (const a of AREAS) paidSet.add(a);
+      } else if (isArea(o.area)) {
+        paidSet.add(o.area);
       }
     }
 
@@ -748,26 +784,30 @@ export function registerPaymentRoutes(
         }
       }
 
-      // Pedidos do próprio usuário
+      // Pedidos do próprio usuário (uid ou e-mail verificado: compra deslogado conta)
+      const ordersOwnerFilter =
+        actor.emailVerified && actor.email
+          ? `or=(user_id.eq.${uidEncoded},customer_email.eq.${encodeURIComponent(actor.email.toLowerCase())})`
+          : `user_id=eq.${uidEncoded}`;
       let ordRes = await supabaseRest(
-        `orders?select=id,product_id,area,billing_type,installment_count,amount,status,invoice_url,created_at,paid_at,access_type,expires_at&user_id=eq.${uidEncoded}&order=created_at.desc&limit=50`,
+        `orders?select=id,product_id,area,billing_type,installment_count,amount,status,invoice_url,created_at,paid_at,access_type,expires_at&${ordersOwnerFilter}&order=created_at.desc&limit=50`,
         'GET'
       );
       if (!ordRes.ok) {
         ordRes = await supabaseRest(
-          `orders?select=id,product_id,area,billing_type,amount,status,invoice_url,created_at,paid_at,access_type,expires_at&user_id=eq.${uidEncoded}&order=created_at.desc&limit=50`,
+          `orders?select=id,product_id,area,billing_type,amount,status,invoice_url,created_at,paid_at,access_type,expires_at&${ordersOwnerFilter}&order=created_at.desc&limit=50`,
           'GET'
         );
       }
       if (!ordRes.ok) {
         ordRes = await supabaseRest(
-          `orders?select=id,product_id,area,billing_type,amount,status,invoice_url,created_at,paid_at&user_id=eq.${uidEncoded}&order=created_at.desc&limit=50`,
+          `orders?select=id,product_id,area,billing_type,amount,status,invoice_url,created_at,paid_at&${ordersOwnerFilter}&order=created_at.desc&limit=50`,
           'GET'
         );
       }
       if (!ordRes.ok) {
         ordRes = await supabaseRest(
-          `orders?select=id,product_id,area,billing_type,amount,status,created_at,paid_at&user_id=eq.${uidEncoded}&order=created_at.desc&limit=50`,
+          `orders?select=id,product_id,area,billing_type,amount,status,created_at,paid_at&${ordersOwnerFilter}&order=created_at.desc&limit=50`,
           'GET'
         );
       }
