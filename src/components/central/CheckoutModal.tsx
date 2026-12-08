@@ -14,6 +14,7 @@ export interface CheckoutProduct {
   description: string;
   price: number;
   billing_type: string;
+  active?: boolean;
 }
 
 interface CheckoutModalProps {

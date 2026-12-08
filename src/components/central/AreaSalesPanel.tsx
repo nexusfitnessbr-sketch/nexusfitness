@@ -102,6 +102,28 @@ export function AreaSalesPanel({ area, title }: { area: string; title: string })
     }
   };
 
+  const toggleActive = async (product: CheckoutProduct) => {
+    setSavingId(product.id);
+    setError(null);
+    try {
+      const headers = await authHeaders();
+      const resp = await fetch(`/api/admin/products/${product.id}`, {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: !product.active }),
+      });
+      const data = (await resp.json()) as { error?: string; product?: CheckoutProduct };
+      if (!resp.ok) throw new Error(data.error || 'Não foi possível alterar o produto.');
+      setProducts((prev) =>
+        prev.map((p) => (p.id === product.id ? { ...p, active: !product.active } : p))
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao alterar o produto.');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   const deleteProduct = async (product: CheckoutProduct) => {
     setDeletingId(product.id);
     setError(null);
@@ -171,6 +193,11 @@ export function AreaSalesPanel({ area, title }: { area: string; title: string })
                   <p className="text-xs text-slate-400">{product.billing_type === 'PIX' ? 'Pix' : product.billing_type === 'CREDIT_CARD' ? 'Cartão' : 'Pix ou cartão'}</p>
                 </div>
                 <span className="text-emerald-400 font-bold">{formatBRL(product.price)}</span>
+                {product.active === false && (
+                  <span className="rounded-full border border-slate-600 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-400">
+                    Inativo
+                  </span>
+                )}
                 <input
                   value={editingPrice[product.id] ?? ''}
                   onChange={(e) => setEditingPrice((prev) => ({ ...prev, [product.id]: e.target.value }))}
@@ -185,6 +212,14 @@ export function AreaSalesPanel({ area, title }: { area: string; title: string })
                   className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-bold uppercase text-slate-950 hover:bg-sky-400 disabled:opacity-60"
                 >
                   Salvar preço
+                </button>
+                <button
+                  type="button"
+                  disabled={savingId === product.id}
+                  onClick={() => void toggleActive(product)}
+                  className="rounded-lg border border-slate-600 px-4 py-2 text-xs font-bold uppercase text-slate-300 hover:bg-slate-800 disabled:opacity-60"
+                >
+                  {product.active === false ? 'Ativar' : 'Desativar'}
                 </button>
                 {confirmingDelete === product.id ? (
                   <span className="flex gap-2">
