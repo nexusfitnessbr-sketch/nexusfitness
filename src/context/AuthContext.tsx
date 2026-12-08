@@ -483,6 +483,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       auth,
       rememberMe ? browserLocalPersistence : browserSessionPersistence
     );
+    // No celular a janela popup do Google costuma ser fechada/bloqueada
+    // pelo navegador ("login cancelado antes da conclusão"): usa redirect,
+    // que volta para o site já autenticado.
+    const isMobile =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches ||
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
+    if (isMobile) {
+      await signInWithRedirect(auth, googleProvider);
+      return;
+    }
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
@@ -490,7 +501,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: string }).code)
           : '';
-      if (code === 'auth/popup-blocked') {
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
         await signInWithRedirect(auth, googleProvider);
         return;
       }

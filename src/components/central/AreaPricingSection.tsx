@@ -44,16 +44,30 @@ export function AreaPricingSection({ area, title, onOpenAuth }: AreaPricingSecti
   }, [area]);
 
   // Depois que o usuário faz login, abre o checkout do plano que ele clicou.
+  // O sessionStorage cobre o login com Google por redirect no celular
+  // (a página recarrega e o estado em memória se perde).
   useEffect(() => {
-    if (user && pendingAfterLogin) {
+    if (!user) return;
+    if (pendingAfterLogin) {
       setSelected(pendingAfterLogin);
       setPendingAfterLogin(null);
+      sessionStorage.removeItem('nexusfit-pending-checkout');
+      return;
     }
-  }, [user, pendingAfterLogin]);
+    const pendingId = sessionStorage.getItem('nexusfit-pending-checkout');
+    if (pendingId && products.length > 0) {
+      const found = products.find((p) => p.id === pendingId);
+      if (found) {
+        setSelected(found);
+        sessionStorage.removeItem('nexusfit-pending-checkout');
+      }
+    }
+  }, [user, pendingAfterLogin, products]);
 
   const handleBuy = (product: CheckoutProduct) => {
     if (!user) {
       setPendingAfterLogin(product);
+      sessionStorage.setItem('nexusfit-pending-checkout', product.id);
       onOpenAuth?.();
       return;
     }

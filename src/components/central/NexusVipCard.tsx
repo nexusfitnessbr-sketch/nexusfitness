@@ -27,16 +27,20 @@ export function NexusVipCard({ compact = false, onOpenAuth }: NexusVipCardProps)
   const [pendingAfterLogin, setPendingAfterLogin] = useState(false);
 
   // Depois que o usuário faz login, abre o checkout do VIP automaticamente.
+  // O sessionStorage cobre o login com Google por redirect no celular.
   useEffect(() => {
-    if (user && pendingAfterLogin) {
+    if (!user) return;
+    if (pendingAfterLogin || sessionStorage.getItem('nexusfit-pending-checkout') === 'vip') {
       setShowCheckout(true);
       setPendingAfterLogin(false);
+      sessionStorage.removeItem('nexusfit-pending-checkout');
     }
   }, [user, pendingAfterLogin]);
 
   const handleSubscribe = () => {
     if (!user) {
       setPendingAfterLogin(true);
+      sessionStorage.setItem('nexusfit-pending-checkout', 'vip');
       onOpenAuth?.();
       return;
     }
