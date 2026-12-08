@@ -223,7 +223,7 @@ export function CentralFitnessHubPage({
         </div>
       ) : null}
 
-      <NexusVipCard />
+      <NexusVipCard onOpenAuth={onOpenAuth} />
 
       {/* 3 Independent Category Pillars */}
       <section aria-labelledby="heading-pilares-central" className="space-y-5">

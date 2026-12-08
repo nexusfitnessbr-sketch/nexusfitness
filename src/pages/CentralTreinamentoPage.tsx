@@ -814,7 +814,7 @@ export function CentralTreinamentoPage({
             Entrar na Conta
           </button>
           <div className="text-left mt-4">
-            <AreaPricingSection area="treinamento" title="Treinamento" />
+            <AreaPricingSection area="treinamento" title="Treinamento" onOpenAuth={onOpenAuth} />
           </div>
         </div>
       ) : !membershipLoading && !hasStudentAccess ? (
@@ -838,7 +838,7 @@ export function CentralTreinamentoPage({
             </button>
           )}
           <div className="text-left">
-            <AreaPricingSection area="treinamento" title="Treinamento" />
+            <AreaPricingSection area="treinamento" title="Treinamento" onOpenAuth={onOpenAuth} />
           </div>
         </div>
       ) : (

@@ -6,6 +6,7 @@ import { CheckoutModal, type CheckoutProduct } from './CheckoutModal';
 
 interface NexusVipCardProps {
   compact?: boolean;
+  onOpenAuth?: () => void;
 }
 
 const FALLBACK_VIP_PRODUCT: CheckoutProduct = {
@@ -19,10 +20,28 @@ const FALLBACK_VIP_PRODUCT: CheckoutProduct = {
   active: true,
 };
 
-export function NexusVipCard({ compact = false }: NexusVipCardProps) {
-  const { isVip } = useAuth();
+export function NexusVipCard({ compact = false, onOpenAuth }: NexusVipCardProps) {
+  const { user, isVip } = useAuth();
   const [vipProduct, setVipProduct] = useState<CheckoutProduct>(FALLBACK_VIP_PRODUCT);
   const [showCheckout, setShowCheckout] = useState(false);
+  const [pendingAfterLogin, setPendingAfterLogin] = useState(false);
+
+  // Depois que o usuário faz login, abre o checkout do VIP automaticamente.
+  useEffect(() => {
+    if (user && pendingAfterLogin) {
+      setShowCheckout(true);
+      setPendingAfterLogin(false);
+    }
+  }, [user, pendingAfterLogin]);
+
+  const handleSubscribe = () => {
+    if (!user) {
+      setPendingAfterLogin(true);
+      onOpenAuth?.();
+      return;
+    }
+    setShowCheckout(true);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -129,7 +148,7 @@ export function NexusVipCard({ compact = false }: NexusVipCardProps) {
             ) : (
               <button
                 type="button"
-                onClick={() => setShowCheckout(true)}
+                onClick={handleSubscribe}
                 className="w-full rounded-xl bg-amber-400 px-4 py-3 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-amber-300 transition-colors"
               >
                 Assinar Nexus VIP (até {maxInstallments}x)

@@ -1,6 +1,10 @@
 // Planos e preços públicos de uma área (Treinamento, Nutrição ou Digital Fitness).
 // Os produtos vêm de /api/products (Supabase); o checkout abre no próprio site.
+// Visitante pode ver os planos, mas ao clicar em comprar precisa estar
+// logado: sem login, abre a tela de autenticação e, após entrar, o
+// checkout do plano escolhido abre automaticamente.
 import { useEffect, useState } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import { CheckoutModal, type CheckoutProduct } from './CheckoutModal';
 import { NexusVipCard } from './NexusVipCard';
 
@@ -8,10 +12,18 @@ function formatBRL(value: number): string {
   return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-export function AreaPricingSection({ area, title }: { area: string; title: string }) {
+interface AreaPricingSectionProps {
+  area: string;
+  title: string;
+  onOpenAuth?: () => void;
+}
+
+export function AreaPricingSection({ area, title, onOpenAuth }: AreaPricingSectionProps) {
+  const { user } = useAuth();
   const [products, setProducts] = useState<CheckoutProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<CheckoutProduct | null>(null);
+  const [pendingAfterLogin, setPendingAfterLogin] = useState<CheckoutProduct | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -30,6 +42,23 @@ export function AreaPricingSection({ area, title }: { area: string; title: strin
       cancelled = true;
     };
   }, [area]);
+
+  // Depois que o usuário faz login, abre o checkout do plano que ele clicou.
+  useEffect(() => {
+    if (user && pendingAfterLogin) {
+      setSelected(pendingAfterLogin);
+      setPendingAfterLogin(null);
+    }
+  }, [user, pendingAfterLogin]);
+
+  const handleBuy = (product: CheckoutProduct) => {
+    if (!user) {
+      setPendingAfterLogin(product);
+      onOpenAuth?.();
+      return;
+    }
+    setSelected(product);
+  };
 
   return (
     <div className="space-y-5">
@@ -59,7 +88,7 @@ export function AreaPricingSection({ area, title }: { area: string; title: strin
                 </p>
                 <button
                   type="button"
-                  onClick={() => setSelected(product)}
+                  onClick={() => handleBuy(product)}
                   className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-emerald-400"
                 >
                   Comprar agora
@@ -71,7 +100,7 @@ export function AreaPricingSection({ area, title }: { area: string; title: strin
         {selected && <CheckoutModal product={selected} onClose={() => setSelected(null)} />}
       </div>
 
-      <NexusVipCard compact />
+      <NexusVipCard compact onOpenAuth={onOpenAuth} />
     </div>
   );
 }

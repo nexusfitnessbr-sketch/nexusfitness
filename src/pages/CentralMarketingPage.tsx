@@ -339,7 +339,7 @@ export function CentralMarketingPage({
           )}
 
           {!hasEnrolledAccess && (
-            <AreaPricingSection area="marketing" title="Digital Fitness" />
+            <AreaPricingSection area="marketing" title="Digital Fitness" onOpenAuth={onOpenAuth} />
           )}
 
           {/* Filters & Publish Button */}

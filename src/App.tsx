@@ -15,7 +15,6 @@ import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
-import { RequireAuth } from './components/RequireAuth';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { db } from './lib/firebase';
 import { CentralFitnessHubPage } from './pages/CentralFitnessHubPage';
@@ -369,40 +368,30 @@ function NexusFitContent() {
             }}
           />
         ) : currentRoute === '/comunidade' ? (
-          <RequireAuth onOpenAuth={() => setAuthModalOpen(true)} title="Comunidade NEXUSFIT">
-            <CommunityPage
+          <CommunityPage
               onOpenAuth={() => setAuthModalOpen(true)}
               onNavigate={navigate}
             />
-          </RequireAuth>
         ) : currentRoute === '/central-fitness' ? (
-          <RequireAuth onOpenAuth={() => setAuthModalOpen(true)} title="Central Fitness">
-            <CentralFitnessHubPage
+          <CentralFitnessHubPage
               onNavigate={navigate}
               onOpenAuth={() => setAuthModalOpen(true)}
             />
-          </RequireAuth>
         ) : currentRoute === '/central-fitness/treinamento' ? (
-          <RequireAuth onOpenAuth={() => setAuthModalOpen(true)} title="Central Fitness · Treinamento">
-            <CentralTreinamentoPage
+          <CentralTreinamentoPage
               onNavigate={navigate}
               onOpenAuth={() => setAuthModalOpen(true)}
             />
-          </RequireAuth>
         ) : currentRoute === '/central-fitness/nutricao' ? (
-          <RequireAuth onOpenAuth={() => setAuthModalOpen(true)} title="Central Fitness · Nutrição">
-            <CentralNutricaoPage
+          <CentralNutricaoPage
               onNavigate={navigate}
               onOpenAuth={() => setAuthModalOpen(true)}
             />
-          </RequireAuth>
         ) : currentRoute === '/central-fitness/marketing' ? (
-          <RequireAuth onOpenAuth={() => setAuthModalOpen(true)} title="Central Fitness · Digital Fitness">
-            <CentralMarketingPage
+          <CentralMarketingPage
               onNavigate={navigate}
               onOpenAuth={() => setAuthModalOpen(true)}
             />
-          </RequireAuth>
         ) : currentRoute === '/nexus-news' ? (
           <NewsPage
             articles={news}

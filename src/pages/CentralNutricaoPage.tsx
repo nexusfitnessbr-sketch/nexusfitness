@@ -686,7 +686,7 @@ export function CentralNutricaoPage({
             Entrar na Conta
           </button>
           <div className="text-left mt-4">
-            <AreaPricingSection area="nutricao" title="Nutrição" />
+            <AreaPricingSection area="nutricao" title="Nutrição" onOpenAuth={onOpenAuth} />
           </div>
         </div>
       ) : !membershipLoading && !hasStudentAccess ? (
@@ -710,7 +710,7 @@ export function CentralNutricaoPage({
             </button>
           )}
           <div className="text-left">
-            <AreaPricingSection area="nutricao" title="Nutrição" />
+            <AreaPricingSection area="nutricao" title="Nutrição" onOpenAuth={onOpenAuth} />
           </div>
         </div>
       ) : (
