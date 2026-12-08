@@ -479,20 +479,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithGoogle = async (rememberMe: boolean) => {
-    await setPersistence(
-      auth,
-      rememberMe ? browserLocalPersistence : browserSessionPersistence
-    );
     // No celular a janela popup do Google costuma ser fechada/bloqueada
     // pelo navegador ("login cancelado antes da conclusão"): usa redirect,
-    // que volta para o site já autenticado.
+    // que volta para o site já autenticado. O authDomain é o próprio site
+    // (proxy /__/auth no vercel.json), então o redirect funciona mesmo com
+    // o bloqueio de armazenamento de terceiros do Chrome.
     const isMobile =
       typeof window !== 'undefined' &&
       (window.matchMedia?.('(pointer: coarse)').matches ||
         /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
     if (isMobile) {
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      );
       await signInWithRedirect(auth, googleProvider);
       return;
+    }
+    // Desktop: abre o popup imediatamente no clique, sem await antes —
+    // esperar qualquer coisa antes faz o navegador tratar como popup
+    // não solicitado e fechar/bloquear a janela do Google.
+    // A persistência local já é o padrão; só ajusta antes quando o
+    // usuário desmarca "Permanecer conectado".
+    if (!rememberMe) {
+      await setPersistence(auth, browserSessionPersistence);
     }
     try {
       await signInWithPopup(auth, googleProvider);
