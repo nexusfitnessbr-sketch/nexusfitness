@@ -2,6 +2,7 @@ import {
   Apple,
   ArrowRight,
   Check,
+  Crown,
   Dumbbell,
   Lock,
   Megaphone,
@@ -12,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { NexusVipCard } from '../components/central/NexusVipCard';
 import { useAuth } from '../context/AuthContext';
 import { useCentralMembership } from '../hooks/useCentralMembership';
 import type { CentralAreaKey, NexusRoute } from '../types/nexus';
@@ -26,7 +28,7 @@ export function CentralFitnessHubPage({
   onNavigate,
   onOpenAuth,
 }: CentralFitnessHubPageProps) {
-  const { user, isAdmin, isVerified, centralLeadArea } = useAuth();
+  const { user, isAdmin, isVerified, isVip, centralLeadArea } = useAuth();
   const {
     myMembership,
     students,
@@ -109,9 +111,17 @@ export function CentralFitnessHubPage({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-4 py-2.5 text-xs font-semibold text-sky-200 self-start lg:self-auto">
-          <ShieldCheck className="h-4 w-4 text-sky-400 shrink-0" aria-hidden="true" />
-          <span>{user ? roleSummary : 'Faça login para acessar sua área privada'}</span>
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          {isVip && (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/45 bg-amber-400/15 px-3 py-2 text-xs font-bold uppercase tracking-wider text-amber-200">
+              <Crown className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+              <span>VIP</span>
+            </span>
+          )}
+          <div className="flex items-center gap-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-4 py-2.5 text-xs font-semibold text-sky-200">
+            <ShieldCheck className="h-4 w-4 text-sky-400 shrink-0" aria-hidden="true" />
+            <span>{user ? roleSummary : 'Faça login para acessar sua área privada'}</span>
+          </div>
         </div>
       </div>
 
@@ -212,6 +222,8 @@ export function CentralFitnessHubPage({
           </div>
         </div>
       ) : null}
+
+      <NexusVipCard />
 
       {/* 3 Independent Category Pillars */}
       <section aria-labelledby="heading-pilares-central" className="space-y-5">

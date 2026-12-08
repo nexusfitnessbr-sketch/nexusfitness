@@ -8,6 +8,7 @@ import {
   GitCompare,
   Lock,
   MessageSquareText,
+  Pencil,
   Scale,
   Trash2,
   Upload,
@@ -28,8 +29,10 @@ import {
 } from 'firebase/firestore';
 import { AreaPricingSection } from '../components/central/AreaPricingSection';
 import { AreaSalesPanel } from '../components/central/AreaSalesPanel';
+import { CategoryAccessManager } from '../components/central/CategoryAccessManager';
 import { MeetConsultationPanel } from '../components/central/MeetConsultationPanel';
 import { ProtectedEvolutionImage } from '../components/central/ProtectedEvolutionImage';
+import { StudentMultiSelector } from '../components/central/StudentMultiSelector';
 import { useAuth } from '../context/AuthContext';
 import { useCentralMembership } from '../hooks/useCentralMembership';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -41,9 +44,11 @@ import type {
 } from '../types/nexus';
 import {
   canManageCentralArea,
+  canUserViewDelivery,
   CENTRAL_AREA_LEADS,
   computeEvolutionDelta,
   formatPortugueseDate,
+  resolveSafeFullName,
 } from '../utils/nexusLogic';
 
 interface CentralTreinamentoPageProps {
@@ -73,12 +78,13 @@ export function CentralTreinamentoPage({
   onNavigate,
   onOpenAuth,
 }: CentralTreinamentoPageProps) {
-  const { user, isAdmin, isVerified, getIdToken } = useAuth();
+  const { user, profile, isAdmin, isVerified, centralLeadArea, getIdToken } = useAuth();
   const {
     myMembership,
     students,
     loading: membershipLoading,
     registerMyMembership,
+    reloadMembership,
   } = useCentralMembership();
 
   const canManage = canManageCentralArea(
@@ -92,7 +98,7 @@ export function CentralTreinamentoPage({
   );
 
   const [activeTab, setActiveTab] = useState<TreinamentoTab>('protocolos');
-  const [selectedStudentUid, setSelectedStudentUid] = useState<string>('');
+  const [selectedStudentUid, setSelectedStudentUid] = useState<string>('all');
 
   const [protocols, setProtocols] = useState<TrainingProtocolItem[]>([]);
   const [evolutions, setEvolutions] = useState<EvolutionEntryItem[]>([]);
@@ -100,8 +106,14 @@ export function CentralTreinamentoPage({
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Protocol Composer State (Lead / Admin)
+  // Protocol Composer & Multi-Recipient Delivery State (Lead / Admin)
   const [showProtocolForm, setShowProtocolForm] = useState(false);
+  const [editingProtocol, setEditingProtocol] = useState<TrainingProtocolItem | null>(null);
+  const [deletingProtocolId, setDeletingProtocolId] = useState<string | null>(null);
+  const [selectedRecipientUids, setSelectedRecipientUids] = useState<string[]>([]);
+  const [selectedRecipientMeta, setSelectedRecipientMeta] = useState<
+    Record<string, { name: string; email: string }>
+  >({});
   const [protoTitle, setProtoTitle] = useState('');
   const [protoObjective, setProtoObjective] = useState('');
   const [protoSplit, setProtoSplit] = useState('ABCDE · 5x Semana');
@@ -135,14 +147,17 @@ export function CentralTreinamentoPage({
   useEffect(() => {
     if (!canManage && user) {
       setSelectedStudentUid(user.uid);
-    } else if (canManage && !selectedStudentUid && students.length > 0) {
-      const enabledStudent = students.find((s) => s.treinamentoEnabled) || students[0];
-      setSelectedStudentUid(enabledStudent.uid);
     }
-  }, [canManage, selectedStudentUid, students, user]);
+  }, [canManage, user]);
 
   const activeTargetUid = canManage
-    ? selectedStudentUid || user?.uid || ''
+    ? selectedStudentUid === 'all'
+      ? ''
+      : selectedStudentUid
+    : user?.uid || '';
+
+  const meetTargetUid = canManage
+    ? activeTargetUid || students.find((s) => s.treinamentoEnabled)?.uid || students[0]?.uid || user?.uid || ''
     : user?.uid || '';
 
   const loadTrainingData = useCallback(async () => {
@@ -160,13 +175,13 @@ export function CentralTreinamentoPage({
           ? query(
               collection(db, 'trainingProtocols'),
               where('studentUid', '==', activeTargetUid),
-              limit(30)
+              limit(60)
             )
-          : query(collection(db, 'trainingProtocols'), limit(30))
+          : query(collection(db, 'trainingProtocols'), limit(60))
         : query(
             collection(db, 'trainingProtocols'),
             where('studentUid', '==', user.uid),
-            limit(30)
+            limit(60)
           );
 
       const evoQ = canManage
@@ -183,14 +198,62 @@ export function CentralTreinamentoPage({
             limit(50)
           );
 
-      const [protoSnap, evoSnap] = await Promise.all([getDocs(protoQ), getDocs(evoQ)]);
+      const token = await getIdToken().catch(() => null);
+      const deliveryQuery =
+        canManage && activeTargetUid
+          ? `?recipientUid=${encodeURIComponent(activeTargetUid)}`
+          : '';
 
-      const loadedProtos: TrainingProtocolItem[] = [];
+      const [protoSnap, evoSnap, supabaseDeliveriesResp] = await Promise.all([
+        getDocs(protoQ),
+        getDocs(evoQ),
+        token
+          ? fetch(`/api/central/treinamento/deliveries${deliveryQuery}`, {
+              headers: { Authorization: `Bearer ${token}` },
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      const supabaseProtos: TrainingProtocolItem[] = [];
+      if (supabaseDeliveriesResp && supabaseDeliveriesResp.ok) {
+        const dJson = (await supabaseDeliveriesResp.json().catch(() => ({}))) as {
+          deliveries?: TrainingProtocolItem[];
+        };
+        if (Array.isArray(dJson.deliveries)) {
+          for (const item of dJson.deliveries) {
+            if (
+              canUserViewDelivery({
+                viewerUid: user.uid,
+                recipientUid: item.studentUid,
+                isAdmin,
+                viewerLeadArea: centralLeadArea,
+                deliveryArea: 'treinamento',
+              })
+            ) {
+              supabaseProtos.push({ ...item, source: 'supabase' });
+            }
+          }
+        }
+      }
+
+      const firestoreProtos: TrainingProtocolItem[] = [];
       protoSnap.forEach((d) => {
         const data = d.data();
-        loadedProtos.push({
+        const studentUid = String(data.studentUid || '');
+        if (
+          !canUserViewDelivery({
+            viewerUid: user.uid,
+            recipientUid: studentUid,
+            isAdmin,
+            viewerLeadArea: centralLeadArea,
+            deliveryArea: 'treinamento',
+          })
+        )
+          return;
+        const createdAtMs = toMs(data.createdAt);
+        firestoreProtos.push({
           id: d.id,
-          studentUid: String(data.studentUid || ''),
+          studentUid,
           studentName: String(data.studentName || 'Aluno'),
           title: String(data.title || ''),
           objective: String(data.objective || ''),
@@ -202,13 +265,21 @@ export function CentralTreinamentoPage({
             : undefined,
           status: (data.status as 'active' | 'archived') || 'active',
           leadEmail: String(data.leadEmail || CENTRAL_AREA_LEADS.treinamento),
+          senderName: data.senderName
+            ? resolveSafeFullName(String(data.senderName), 'Treinador NEXUSFIT')
+            : undefined,
           authorId: String(data.authorId || ''),
-          createdAtMs: toMs(data.createdAt),
+          sentAtMs: createdAtMs,
+          createdAtMs,
           updatedAtMs: toMs(data.updatedAt),
+          source: 'firestore',
         });
       });
-      loadedProtos.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-      setProtocols(loadedProtos);
+
+      const mergedProtos = [...supabaseProtos, ...firestoreProtos].sort(
+        (a, b) => b.updatedAtMs - a.updatedAtMs
+      );
+      setProtocols(mergedProtos);
 
       const loadedEvos: EvolutionEntryItem[] = [];
       evoSnap.forEach((d) => {
@@ -257,7 +328,7 @@ export function CentralTreinamentoPage({
     } finally {
       setDataLoading(false);
     }
-  }, [activeTargetUid, canManage, hasStudentAccess, isVerified, user]);
+  }, [activeTargetUid, canManage, centralLeadArea, getIdToken, hasStudentAccess, isAdmin, isVerified, user]);
 
   useEffect(() => {
     void loadTrainingData();
@@ -276,50 +347,212 @@ export function CentralTreinamentoPage({
     return computeEvolutionDelta(compareBefore, compareAfter);
   }, [compareAfter, compareBefore]);
 
+  const resetProtocolForm = () => {
+    setEditingProtocol(null);
+    setProtoTitle('');
+    setProtoObjective('');
+    setProtoSplit('ABCDE · 5x Semana');
+    setProtoFrequency('5 dias / semana');
+    setProtoExercises('');
+    setProtoNotes('');
+    setSelectedRecipientUids([]);
+    setSelectedRecipientMeta({});
+    setShowProtocolForm(false);
+  };
+
+  const openCreateProtocolForm = () => {
+    if (showProtocolForm && !editingProtocol) {
+      resetProtocolForm();
+      return;
+    }
+    setEditingProtocol(null);
+    setProtoTitle('');
+    setProtoObjective('');
+    setProtoSplit('ABCDE · 5x Semana');
+    setProtoFrequency('5 dias / semana');
+    setProtoExercises('');
+    setProtoNotes('');
+    if (activeTargetUid) {
+      const preStudent = students.find((s) => s.uid === activeTargetUid);
+      setSelectedRecipientUids([activeTargetUid]);
+      if (preStudent) {
+        setSelectedRecipientMeta({
+          [activeTargetUid]: { name: preStudent.displayName, email: preStudent.email },
+        });
+      }
+    } else {
+      setSelectedRecipientUids([]);
+      setSelectedRecipientMeta({});
+    }
+    setShowProtocolForm(true);
+  };
+
+  const openEditProtocolForm = (item: TrainingProtocolItem) => {
+    setErrorMsg(null);
+    setFeedbackMsg(null);
+    setEditingProtocol(item);
+    setProtoTitle(item.title);
+    setProtoObjective(item.objective);
+    setProtoSplit(item.splitLabel);
+    setProtoFrequency(item.weeklyFrequency);
+    setProtoExercises(item.exercisesText);
+    setProtoNotes(item.professionalNotes || '');
+    setSelectedRecipientUids([item.studentUid]);
+    setShowProtocolForm(true);
+  };
+
   const handleSaveProtocol = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !canManage) return;
     setErrorMsg(null);
     setFeedbackMsg(null);
 
-    const targetStudent = students.find((s) => s.uid === activeTargetUid);
-    const targetName =
-      targetStudent?.displayName || user.displayName || 'Aluno NEXUSFIT';
-    if (!activeTargetUid) {
-      setErrorMsg('Selecione um aluno para vincular a ficha de treino.');
+    if (editingProtocol) {
+      setSavingProtocol(true);
+      try {
+        if (editingProtocol.source === 'supabase') {
+          const token = await getIdToken();
+          if (!token) throw new Error('Sessão expirada. Entre novamente.');
+          const resp = await fetch(
+            `/api/central/treinamento/deliveries/${encodeURIComponent(editingProtocol.id)}`,
+            {
+              method: 'PATCH',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                title: protoTitle.trim().slice(0, 140),
+                objective: protoObjective.trim().slice(0, 160),
+                splitLabel: protoSplit.trim().slice(0, 60),
+                weeklyFrequency: protoFrequency.trim().slice(0, 40),
+                exercisesText: protoExercises.trim().slice(0, 6000),
+                professionalNotes: protoNotes.trim().slice(0, 2000) || null,
+              }),
+            }
+          );
+          if (!resp.ok) {
+            const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errJson.error || 'Não foi possível atualizar a ficha de treino.');
+          }
+        } else {
+          const updatePayload: Record<string, unknown> = {
+            title: protoTitle.trim().slice(0, 140),
+            objective: protoObjective.trim().slice(0, 160),
+            splitLabel: protoSplit.trim().slice(0, 60),
+            weeklyFrequency: protoFrequency.trim().slice(0, 40),
+            exercisesText: protoExercises.trim().slice(0, 6000),
+            updatedAt: serverTimestamp(),
+          };
+          if (protoNotes.trim()) {
+            updatePayload.professionalNotes = protoNotes.trim().slice(0, 2000);
+          }
+          await updateDoc(doc(db, 'trainingProtocols', editingProtocol.id), updatePayload);
+        }
+
+        resetProtocolForm();
+        setFeedbackMsg('Ficha de treino atualizada com sucesso.');
+        await loadTrainingData();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Erro ao atualizar a ficha de treino.'
+        );
+      } finally {
+        setSavingProtocol(false);
+      }
+      return;
+    }
+
+    const recipients = Array.from(new Set(selectedRecipientUids));
+    if (recipients.length === 0) {
+      setErrorMsg('Selecione pelo menos um aluno para enviar a ficha de treino.');
       return;
     }
 
     setSavingProtocol(true);
     try {
-      const payload: Record<string, unknown> = {
-        studentUid: activeTargetUid,
-        studentName: targetName.slice(0, 80),
-        title: protoTitle.trim().slice(0, 140),
-        objective: protoObjective.trim().slice(0, 160),
-        splitLabel: protoSplit.trim().slice(0, 60),
-        weeklyFrequency: protoFrequency.trim().slice(0, 40),
-        exercisesText: protoExercises.trim().slice(0, 6000),
-        status: 'active',
-        leadEmail: CENTRAL_AREA_LEADS.treinamento,
-        authorId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (protoNotes.trim()) {
-        payload.professionalNotes = protoNotes.trim().slice(0, 2000);
+      const token = await getIdToken();
+      let persistedViaSupabase = false;
+
+      if (token) {
+        const resp = await fetch('/api/central/treinamento/deliveries', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            recipientUids: recipients,
+            recipientsMeta: selectedRecipientMeta,
+            senderName: resolveSafeFullName(
+              profile?.displayName || user.displayName,
+              'Treinador NEXUSFIT',
+              user.email
+            ),
+            title: protoTitle.trim().slice(0, 140),
+            objective: protoObjective.trim().slice(0, 160),
+            splitLabel: protoSplit.trim().slice(0, 60),
+            weeklyFrequency: protoFrequency.trim().slice(0, 40),
+            exercisesText: protoExercises.trim().slice(0, 6000),
+            professionalNotes: protoNotes.trim().slice(0, 2000) || undefined,
+          }),
+        });
+        if (resp.ok) {
+          const data = (await resp.json().catch(() => ({}))) as {
+            supabaseTableReady?: boolean;
+          };
+          persistedViaSupabase = Boolean(data.supabaseTableReady);
+        } else if (resp.status >= 400 && resp.status < 500) {
+          const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errJson.error || 'Não foi possível enviar a ficha.');
+        }
       }
 
-      await addDoc(collection(db, 'trainingProtocols'), payload);
-      setProtoTitle('');
-      setProtoObjective('');
-      setProtoExercises('');
-      setProtoNotes('');
-      setShowProtocolForm(false);
-      setFeedbackMsg('Ficha e protocolo de treino publicados para o aluno.');
+      if (!persistedViaSupabase) {
+        await Promise.all(
+          recipients.map((uid) => {
+            const st = students.find((s) => s.uid === uid);
+            const meta = selectedRecipientMeta[uid];
+            const targetName =
+              meta?.name || st?.displayName || 'Aluno NEXUSFIT';
+            const payload: Record<string, unknown> = {
+              studentUid: uid,
+              studentName: resolveSafeFullName(targetName, 'Aluno NEXUSFIT').slice(0, 80),
+              title: protoTitle.trim().slice(0, 140),
+              objective: protoObjective.trim().slice(0, 160),
+              splitLabel: protoSplit.trim().slice(0, 60),
+              weeklyFrequency: protoFrequency.trim().slice(0, 40),
+              exercisesText: protoExercises.trim().slice(0, 6000),
+              status: 'active',
+              senderName: resolveSafeFullName(
+                profile?.displayName || user.displayName,
+                'Treinador NEXUSFIT',
+                user.email
+              ).slice(0, 80),
+              leadEmail: (user.email || CENTRAL_AREA_LEADS.treinamento).slice(0, 254),
+              authorId: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            };
+            if (protoNotes.trim()) {
+              payload.professionalNotes = protoNotes.trim().slice(0, 2000);
+            }
+            return addDoc(collection(db, 'trainingProtocols'), payload);
+          })
+        );
+      }
+
+      resetProtocolForm();
+      setFeedbackMsg(
+        recipients.length === 1
+          ? 'Ficha de treino enviada individualmente para o aluno selecionado.'
+          : `Ficha de treino enviada para ${recipients.length} alunos selecionados.`
+      );
       await loadTrainingData();
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'trainingProtocols');
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Não foi possível enviar a ficha de treino.'
+      );
     } finally {
       setSavingProtocol(false);
     }
@@ -329,13 +562,61 @@ export function CentralTreinamentoPage({
     if (!canManage) return;
     const nextStatus = item.status === 'active' ? 'archived' : 'active';
     try {
-      await updateDoc(doc(db, 'trainingProtocols', item.id), {
-        status: nextStatus,
-        updatedAt: serverTimestamp(),
-      });
+      if (item.source === 'supabase') {
+        const token = await getIdToken();
+        if (!token) throw new Error('Sessão expirada.');
+        const resp = await fetch(
+          `/api/central/treinamento/deliveries/${encodeURIComponent(item.id)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ status: nextStatus }),
+          }
+        );
+        if (!resp.ok) throw new Error('Falha ao atualizar status.');
+      } else {
+        await updateDoc(doc(db, 'trainingProtocols', item.id), {
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
       await loadTrainingData();
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `trainingProtocols/${item.id}`);
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Não foi possível alterar o status da ficha.'
+      );
+    }
+  };
+
+  const handleDeleteProtocol = async (item: TrainingProtocolItem) => {
+    if (!canManage) return;
+    setErrorMsg(null);
+    setFeedbackMsg(null);
+    try {
+      if (item.source === 'supabase') {
+        const token = await getIdToken();
+        if (!token) throw new Error('Sessão expirada.');
+        const resp = await fetch(
+          `/api/central/treinamento/deliveries/${encodeURIComponent(item.id)}`,
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+        if (!resp.ok) throw new Error('Falha ao excluir ficha enviada.');
+      } else {
+        await deleteDoc(doc(db, 'trainingProtocols', item.id));
+      }
+      setDeletingProtocolId(null);
+      setFeedbackMsg('Ficha de treino excluída com sucesso.');
+      await loadTrainingData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Não foi possível excluir a ficha de treino.'
+      );
     }
   };
 
@@ -493,19 +774,21 @@ export function CentralTreinamentoPage({
           </p>
         </div>
 
-        {canManage && students.length > 0 && (
+        {canManage && (
           <div className="w-full lg:w-80">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-              Aluno Selecionado ({students.length})
+              Filtrar por Aluno ({students.length})
             </label>
             <select
-              value={activeTargetUid}
+              value={selectedStudentUid}
               onChange={(e) => setSelectedStudentUid(e.target.value)}
               className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white focus:border-sky-400 focus:outline-none"
             >
+              <option value="all">Todos os alunos com envio</option>
               {students.map((st) => (
                 <option key={st.uid} value={st.uid}>
-                  {st.displayName} {st.treinamentoEnabled ? '· Ativo' : '· Pendente'}
+                  {resolveSafeFullName(st.displayName, 'Aluno NEXUSFIT', st.email)}{' '}
+                  {st.treinamentoEnabled ? '· Ativo' : '· Pendente'}
                 </option>
               ))}
             </select>
@@ -561,6 +844,12 @@ export function CentralTreinamentoPage({
       ) : (
         <>
           {canManage && <AreaSalesPanel area="treinamento" title="Treinamento" />}
+          {canManage && (
+            <CategoryAccessManager
+              area="treinamento"
+              onMembershipChanged={reloadMembership}
+            />
+          )}
           {errorMsg && (
             <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
               {errorMsg}
@@ -628,7 +917,7 @@ export function CentralTreinamentoPage({
                 {canManage && (
                   <button
                     type="button"
-                    onClick={() => setShowProtocolForm((v) => !v)}
+                    onClick={openCreateProtocolForm}
                     className="inline-flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-sky-400"
                   >
                     <FilePlus2 className="h-4 w-4" aria-hidden="true" />
@@ -640,8 +929,45 @@ export function CentralTreinamentoPage({
               {canManage && showProtocolForm && (
                 <form
                   onSubmit={handleSaveProtocol}
-                  className="nexus-glass rounded-2xl p-6 space-y-4"
+                  className="nexus-glass rounded-2xl p-6 space-y-5"
                 >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+                    <h3 className="font-display text-lg font-bold uppercase text-white">
+                      {editingProtocol
+                        ? `Editar Ficha · ${editingProtocol.studentName}`
+                        : 'Envio Personalizado de Ficha de Treino'}
+                    </h3>
+                    {editingProtocol && (
+                      <button
+                        type="button"
+                        onClick={resetProtocolForm}
+                        className="text-xs font-semibold text-slate-400 hover:text-white"
+                      >
+                        Cancelar edição
+                      </button>
+                    )}
+                  </div>
+
+                  {!editingProtocol ? (
+                    <StudentMultiSelector
+                      area="treinamento"
+                      selectedUids={selectedRecipientUids}
+                      onChange={(uids, meta) => {
+                        setSelectedRecipientUids(uids);
+                        setSelectedRecipientMeta(meta);
+                      }}
+                      fallbackStudents={students}
+                      disabled={savingProtocol}
+                    />
+                  ) : (
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 text-xs text-slate-300">
+                      Destinatário:{' '}
+                      <strong className="text-white">
+                        {resolveSafeFullName(editingProtocol.studentName, 'Aluno NEXUSFIT')}
+                      </strong>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1.5">
@@ -728,13 +1054,28 @@ export function CentralTreinamentoPage({
                     />
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="flex justify-end gap-3">
+                    {editingProtocol && (
+                      <button
+                        type="button"
+                        onClick={resetProtocolForm}
+                        className="rounded-lg border border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-300 hover:text-white"
+                      >
+                        Cancelar
+                      </button>
+                    )}
                     <button
                       type="submit"
                       disabled={savingProtocol}
                       className="rounded-lg bg-sky-500 px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-sky-400 disabled:opacity-60"
                     >
-                      {savingProtocol ? 'Publicando...' : 'Publicar Protocolo'}
+                      {savingProtocol
+                        ? 'Salvando...'
+                        : editingProtocol
+                          ? 'Salvar Alterações'
+                          : selectedRecipientUids.length > 1
+                            ? `Enviar Ficha (${selectedRecipientUids.length} alunos)`
+                            : 'Salvar e Enviar Ficha'}
                     </button>
                   </div>
                 </form>
@@ -790,16 +1131,64 @@ export function CentralTreinamentoPage({
                           <p className="text-xs text-slate-300">
                             Objetivo: {item.objective}
                           </p>
+                          <p className="text-[11px] text-slate-400 tabular-nums">
+                            Para:{' '}
+                            <strong className="text-slate-200">
+                              {resolveSafeFullName(item.studentName, 'Aluno NEXUSFIT')}
+                            </strong>{' '}
+                            · Enviado por{' '}
+                            <strong className="text-slate-300">
+                              {resolveSafeFullName(item.senderName, 'Treinador NEXUSFIT')}
+                            </strong>{' '}
+                            em {new Date(item.sentAtMs || item.updatedAtMs).toLocaleDateString('pt-BR')}
+                          </p>
                         </div>
 
                         {canManage && (
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleProtocolStatus(item)}
-                            className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
-                          >
-                            {item.status === 'active' ? 'Arquivar' : 'Reativar'}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openEditProtocolForm(item)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/20"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Editar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleProtocolStatus(item)}
+                              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                            >
+                              {item.status === 'active' ? 'Arquivar' : 'Reativar'}
+                            </button>
+                            {deletingProtocolId === item.id ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteProtocol(item)}
+                                  className="rounded-lg bg-rose-500 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-rose-400"
+                                >
+                                  Confirmar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingProtocolId(null)}
+                                  className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setDeletingProtocolId(item.id)}
+                                aria-label={`Excluir ficha ${item.title}`}
+                                className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-500/15"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
 
@@ -1182,7 +1571,7 @@ export function CentralTreinamentoPage({
               areaTitle="Treinamento"
               canManage={canManage}
               students={students}
-              selectedStudentUid={activeTargetUid}
+              selectedStudentUid={meetTargetUid}
             />
           )}
         </>

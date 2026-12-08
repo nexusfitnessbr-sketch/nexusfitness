@@ -24,6 +24,7 @@ import {
 } from 'firebase/firestore';
 import { AreaPricingSection } from '../components/central/AreaPricingSection';
 import { AreaSalesPanel } from '../components/central/AreaSalesPanel';
+import { CategoryAccessManager } from '../components/central/CategoryAccessManager';
 import { MeetConsultationPanel } from '../components/central/MeetConsultationPanel';
 import { useAuth } from '../context/AuthContext';
 import { useCentralMembership } from '../hooks/useCentralMembership';
@@ -59,7 +60,8 @@ export function CentralMarketingPage({
   onOpenAuth,
 }: CentralMarketingPageProps) {
   const { user, isAdmin, isVerified } = useAuth();
-  const { myMembership, students, registerMyMembership } = useCentralMembership();
+  const { myMembership, students, registerMyMembership, reloadMembership } =
+    useCentralMembership();
 
   const canManage = canManageCentralArea(
     user?.email,
@@ -101,15 +103,26 @@ export function CentralMarketingPage({
   const loadMaterials = useCallback(async () => {
     setLoading(true);
     try {
+      const publicQ = query(
+        collection(db, 'marketingMaterials'),
+        where('visibility', '==', 'public'),
+        limit(30)
+      );
       const q = hasEnrolledAccess
         ? query(collection(db, 'marketingMaterials'), limit(60))
-        : query(
-            collection(db, 'marketingMaterials'),
-            where('visibility', '==', 'public'),
-            limit(30)
-          );
+        : publicQ;
 
-      const snap = await getDocs(q);
+      let snap;
+      try {
+        snap = await getDocs(q);
+      } catch {
+        if (hasEnrolledAccess) {
+          snap = await getDocs(publicQ);
+        } else {
+          throw new Error('Falha ao carregar materiais de Digital Fitness.');
+        }
+      }
+
       const list: MarketingMaterialItem[] = [];
       snap.forEach((d) => {
         const data = d.data();
@@ -279,6 +292,12 @@ export function CentralMarketingPage({
       </div>
 
       {canManage && <AreaSalesPanel area="marketing" title="Digital Fitness" />}
+      {canManage && (
+        <CategoryAccessManager
+          area="marketing"
+          onMembershipChanged={reloadMembership}
+        />
+      )}
 
       {activeTab === 'materiais' && (
         <section className="space-y-6">

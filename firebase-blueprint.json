@@ -711,6 +711,39 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CentralStaff": {
+      "title": "CentralStaff",
+      "description": "Authorized technical lead per Central Fitness area keyed by lowercase email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "area": { "type": "string", "enum": ["treinamento", "nutricao", "marketing"] },
+        "active": { "type": "boolean" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "area", "active", "grantedBy", "createdAt", "updatedAt"]
+    },
+    "VipAccess": {
+      "title": "VipAccess",
+      "description": "Admin-managed VIP entitlement record keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "allAreas": { "type": "boolean" },
+        "areas": { "type": "array" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 254 },
+        "note": { "type": "string", "maxLength": 240 },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "active", "areas", "allAreas", "grantedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -777,6 +810,14 @@
     "/meetConsultations/{consultationId}": {
       "schema": { "$ref": "#/entities/MeetConsultation" },
       "description": "Scheduled 1-on-1 consultations and mentoring sessions with Meet links."
+    },
+    "/centralStaff/{staffEmail}": {
+      "schema": { "$ref": "#/entities/CentralStaff" },
+      "description": "Authorized technical leads per Central Fitness area."
+    },
+    "/vipAccess/{userId}": {
+      "schema": { "$ref": "#/entities/VipAccess" },
+      "description": "Admin-granted VIP status and optional expiration per user."
     }
   }
 }

@@ -24,6 +24,7 @@ import { CentralTreinamentoPage } from './pages/CentralTreinamentoPage';
 import { CommunityPage } from './pages/CommunityPage';
 import { HomePage } from './pages/HomePage';
 import { NewsPage } from './pages/NewsPage';
+import { UserProfilePage } from './pages/UserProfilePage';
 import { VideosPage } from './pages/VideosPage';
 import type {
   NewsArticleItem,
@@ -53,6 +54,7 @@ function normalizeRoutePath(pathname: string): NexusRoute {
   if (clean === '/central-fitness/marketing') return '/central-fitness/marketing';
   if (clean === '/nexus-news') return '/nexus-news';
   if (clean === '/videos') return '/videos';
+  if (clean === '/perfil') return '/perfil';
   if (clean === '/admin') return '/admin';
   return '/';
 }
@@ -66,6 +68,7 @@ const ROUTE_TITLES: Record<NexusRoute, string> = {
   '/central-fitness/marketing': 'Digital Fitness — Central Fitness NEXUSFIT',
   '/nexus-news': 'NEXUSFIT NEWS — Notícias de Musculação, Saúde e Fitness',
   '/videos': 'Biblioteca de Vídeos — NEXUSFIT',
+  '/perfil': 'Meu Perfil e Planos — NEXUSFIT',
   '/admin': 'Painel Administrativo — NEXUSFIT',
 };
 
@@ -398,6 +401,11 @@ function NexusFitContent() {
             isAdmin={isAdmin}
             onManualRefresh={() => void handleManualNewsRefresh()}
             refreshing={newsRefreshing}
+          />
+        ) : currentRoute === '/perfil' ? (
+          <UserProfilePage
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
           />
         ) : currentRoute === '/videos' ? (
           <VideosPage

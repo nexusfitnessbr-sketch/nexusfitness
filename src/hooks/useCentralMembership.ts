@@ -13,6 +13,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import type { CentralAreaKey, CentralMembershipItem } from '../types/nexus';
+import { evaluateVipStatus } from '../utils/nexusLogic';
 
 function toMs(val: unknown): number {
   if (val && typeof val === 'object' && 'toMillis' in val) {
@@ -39,7 +40,8 @@ function mapDocToMembership(id: string, data: Record<string, unknown>): CentralM
 }
 
 export function useCentralMembership() {
-  const { user, profile, authReady, isAdmin, isVerified, centralLeadArea, getIdToken } = useAuth();
+  const { user, profile, authReady, isAdmin, isVerified, centralLeadArea, vipAccess, getIdToken } =
+    useAuth();
   const [myMembership, setMyMembership] = useState<CentralMembershipItem | null>(null);
   const [students, setStudents] = useState<CentralMembershipItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -73,6 +75,7 @@ export function useCentralMembership() {
     // responsável ter marcado o acesso no Firestore ainda. O preço e a
     // área vêm do pedido; nunca confiamos no que o navegador afirma.
     let paid: CentralAreaKey[] = [];
+    let paidVipFromServer = false;
     try {
       const token = await getIdToken();
       if (token) {
@@ -80,12 +83,16 @@ export function useCentralMembership() {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (resp.ok) {
-          const data = (await resp.json()) as { paidAreas?: unknown };
+          const data = (await resp.json()) as { paidAreas?: unknown; isVip?: unknown };
+          paidVipFromServer = Boolean(data.isVip);
           const list = Array.isArray(data.paidAreas) ? data.paidAreas : [];
           paid = list.filter(
             (a): a is CentralAreaKey =>
               a === 'treinamento' || a === 'nutricao' || a === 'marketing'
           );
+          if (paidVipFromServer) {
+            paid = ['treinamento', 'nutricao', 'marketing'];
+          }
         }
       }
     } catch {
@@ -93,22 +100,38 @@ export function useCentralMembership() {
     }
     setPaidAreas(paid);
 
+    const vipEval = evaluateVipStatus(vipAccess);
+    const vipAreas: CentralAreaKey[] = vipEval.isVip
+      ? vipEval.coveredAreas
+      : paidVipFromServer
+        ? ['treinamento', 'nutricao', 'marketing']
+        : [];
+
     if (base) {
       setMyMembership({
         ...base,
-        treinamentoEnabled: base.treinamentoEnabled || paid.includes('treinamento'),
-        nutricaoEnabled: base.nutricaoEnabled || paid.includes('nutricao'),
-        marketingEnabled: base.marketingEnabled || paid.includes('marketing'),
+        treinamentoEnabled:
+          base.treinamentoEnabled ||
+          paid.includes('treinamento') ||
+          vipAreas.includes('treinamento'),
+        nutricaoEnabled:
+          base.nutricaoEnabled ||
+          paid.includes('nutricao') ||
+          vipAreas.includes('nutricao'),
+        marketingEnabled:
+          base.marketingEnabled ||
+          paid.includes('marketing') ||
+          vipAreas.includes('marketing'),
       });
-    } else if (paid.length > 0) {
+    } else if (paid.length > 0 || vipAreas.length > 0) {
       setMyMembership({
         uid: user.uid,
         email: (user.email || '').trim().toLowerCase(),
         displayName: (profile?.displayName || user.displayName || 'Aluno NEXUSFIT').slice(0, 60),
         photoURL: profile?.photoURL || user.photoURL || undefined,
-        treinamentoEnabled: paid.includes('treinamento'),
-        nutricaoEnabled: paid.includes('nutricao'),
-        marketingEnabled: paid.includes('marketing'),
+        treinamentoEnabled: paid.includes('treinamento') || vipAreas.includes('treinamento'),
+        nutricaoEnabled: paid.includes('nutricao') || vipAreas.includes('nutricao'),
+        marketingEnabled: paid.includes('marketing') || vipAreas.includes('marketing'),
         active: true,
         createdAtMs: Date.now(),
         updatedAtMs: Date.now(),

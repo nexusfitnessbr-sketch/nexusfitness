@@ -599,3 +599,679 @@ export function computeEvolutionDelta(
   };
 }
 
+export const CENTRAL_AREA_LABELS: Record<CentralLeadArea, string> = {
+  treinamento: 'Treinamento',
+  nutricao: 'Nutrição',
+  marketing: 'Digital Fitness',
+};
+
+export const CENTRAL_AREA_ROUTES: Record<
+  CentralLeadArea,
+  '/central-fitness/treinamento' | '/central-fitness/nutricao' | '/central-fitness/marketing'
+> = {
+  treinamento: '/central-fitness/treinamento',
+  nutricao: '/central-fitness/nutricao',
+  marketing: '/central-fitness/marketing',
+};
+
+export interface VipEvaluationInput {
+  active?: boolean;
+  expiresAt?: string | null;
+  allAreas?: boolean;
+  areas?: string[];
+}
+
+export interface VipEvaluationResult {
+  isVip: boolean;
+  status: 'VIP' | 'Expirado' | 'Inativo';
+  expiresAt: string | null;
+  coveredAreas: CentralLeadArea[];
+}
+
+export function normalizeCentralArea(value: unknown): CentralLeadArea | null {
+  if (value === 'treinamento' || value === 'nutricao' || value === 'marketing') {
+    return value;
+  }
+  return null;
+}
+
+export function evaluateVipStatus(
+  vipRecord: VipEvaluationInput | null | undefined,
+  nowMs = Date.now()
+): VipEvaluationResult {
+  if (!vipRecord || vipRecord.active !== true) {
+    return {
+      isVip: false,
+      status: 'Inativo',
+      expiresAt: null,
+      coveredAreas: [],
+    };
+  }
+
+  const rawExpires =
+    typeof vipRecord.expiresAt === 'string' && vipRecord.expiresAt.trim()
+      ? vipRecord.expiresAt.trim()
+      : null;
+
+  const allAreas = vipRecord.allAreas !== false && (!vipRecord.areas || vipRecord.areas.length === 0);
+  const rawList = Array.isArray(vipRecord.areas)
+    ? vipRecord.areas.map((a) => normalizeCentralArea(a)).filter((a): a is CentralLeadArea => a !== null)
+    : [];
+  const coveredAreas: CentralLeadArea[] =
+    vipRecord.allAreas === true || allAreas
+      ? ['treinamento', 'nutricao', 'marketing']
+      : [...new Set(rawList)];
+
+  if (rawExpires) {
+    const expMs = Date.parse(rawExpires);
+    if (!Number.isNaN(expMs) && expMs <= nowMs) {
+      return {
+        isVip: false,
+        status: 'Expirado',
+        expiresAt: rawExpires,
+        coveredAreas,
+      };
+    }
+  }
+
+  return {
+    isVip: true,
+    status: 'VIP',
+    expiresAt: rawExpires,
+    coveredAreas,
+  };
+}
+
+export const NEXUS_VIP_PLAN = {
+  fallbackId: '00000000-0000-4000-8000-000000000300',
+  area: 'vip' as const,
+  name: 'Plano Nexus VIP',
+  description:
+    'Acesso completo a todas as categorias (Treinamento, Nutrição e Digital Fitness) + Selo VIP exclusivo na Comunidade.',
+  price: 300,
+  maxInstallments: 12,
+  billingType: 'BOTH' as const,
+};
+
+export interface InstallmentOption {
+  count: number;
+  perInstallment: number;
+  total: number;
+  label: string;
+}
+
+export function buildInstallmentOptions(
+  totalPrice: number,
+  maxInstallments = 12
+): InstallmentOption[] {
+  if (!Number.isFinite(totalPrice) || totalPrice <= 0) return [];
+  const cap = Math.max(1, Math.min(12, Math.floor(maxInstallments)));
+  const options: InstallmentOption[] = [];
+  for (let count = 1; count <= cap; count += 1) {
+    const perInstallment = Math.round((totalPrice / count) * 100) / 100;
+    const formattedPer = new Intl.NumberFormat('pt-BR', {
+      style: 'currency',
+      currency: 'BRL',
+    }).format(perInstallment);
+    options.push({
+      count,
+      perInstallment,
+      total: totalPrice,
+      label:
+        count === 1
+          ? `1x de ${formattedPer} (à vista)`
+          : `${count}x de ${formattedPer} sem juros`,
+    });
+  }
+  return options;
+}
+
+export interface RawPaymentRecord {
+  id: string;
+  area?: string | null;
+  productName?: string | null;
+  billingType?: string | null;
+  accessType?: string | null;
+  installmentCount?: number | null;
+  status?: string | null;
+  amount?: number | null;
+  createdAt?: string | null;
+  paidAt?: string | null;
+  expiresAt?: string | null;
+  invoiceUrl?: string | null;
+  source?: 'supabase_order' | 'supabase_subscription';
+}
+
+export interface ClassifiedPaymentRecord {
+  id: string;
+  serviceName: string;
+  area: CentralLeadArea | 'vip' | 'geral';
+  areaLabel: string;
+  amountPaid: number | null;
+  currency: 'BRL';
+  purchasedAt: string | null;
+  expiresAt: string | null;
+  accessStatus: 'Ativo' | 'Expirado' | 'Pendente' | 'VIP';
+  accessType: 'Pagamento único' | 'Assinatura' | 'Acesso VIP';
+  installmentCount?: number | null;
+  billingMethod: string | null;
+  invoiceUrl: string | null;
+  source: 'supabase_order' | 'supabase_subscription';
+}
+
+export function classifyOrderOrSubscription(
+  raw: RawPaymentRecord,
+  nowMs = Date.now()
+): ClassifiedPaymentRecord {
+  const isVipOrder = String(raw.area || '').trim().toLowerCase() === 'vip';
+  const area: CentralLeadArea | 'vip' | 'geral' = isVipOrder
+    ? 'vip'
+    : normalizeCentralArea(raw.area) ?? 'geral';
+  const areaLabel =
+    area === 'vip'
+      ? 'Todas as categorias (Nexus VIP)'
+      : area === 'geral'
+        ? 'Comunidade NEXUSFIT'
+        : CENTRAL_AREA_LABELS[area];
+  const rawStatus = String(raw.status || '').trim().toUpperCase();
+  const rawAccessType = String(raw.accessType || '').trim().toLowerCase();
+  const billingUpper = String(raw.billingType || '').trim().toUpperCase();
+
+  const isSubscription =
+    raw.source === 'supabase_subscription' ||
+    rawAccessType === 'subscription' ||
+    rawAccessType === 'assinatura' ||
+    billingUpper === 'SUBSCRIPTION' ||
+    billingUpper === 'RECURRENT';
+
+  const accessType: 'Pagamento único' | 'Assinatura' | 'Acesso VIP' =
+    isVipOrder || rawAccessType === 'vip'
+      ? 'Acesso VIP'
+      : isSubscription
+        ? 'Assinatura'
+        : 'Pagamento único';
+
+  const cleanExpires =
+    typeof raw.expiresAt === 'string' && raw.expiresAt.trim() ? raw.expiresAt.trim() : null;
+  const expiresMs = cleanExpires ? Date.parse(cleanExpires) : Number.NaN;
+  const isExpiredByDate = Boolean(cleanExpires && !Number.isNaN(expiresMs) && expiresMs <= nowMs);
+
+  const isPaidLike =
+    rawStatus === 'PAID' ||
+    rawStatus === 'CONFIRMED' ||
+    rawStatus === 'RECEIVED' ||
+    rawStatus === 'ACTIVE';
+  const isPendingLike =
+    rawStatus === 'PENDING' ||
+    rawStatus === 'AWAITING_PAYMENT' ||
+    rawStatus === 'AWAITING_RISK_ANALYSIS';
+
+  let accessStatus: 'Ativo' | 'Expirado' | 'Pendente' | 'VIP';
+  if (isPaidLike) {
+    accessStatus = isExpiredByDate ? 'Expirado' : isVipOrder ? 'VIP' : 'Ativo';
+  } else if (isPendingLike) {
+    accessStatus = 'Pendente';
+  } else {
+    accessStatus = 'Expirado';
+  }
+
+  const numericAmount =
+    typeof raw.amount === 'number' && Number.isFinite(raw.amount) ? raw.amount : null;
+
+  const purchasedAt =
+    (typeof raw.paidAt === 'string' && raw.paidAt.trim()) ||
+    (typeof raw.createdAt === 'string' && raw.createdAt.trim()) ||
+    null;
+
+  const installmentCount =
+    typeof raw.installmentCount === 'number' &&
+    Number.isFinite(raw.installmentCount) &&
+    raw.installmentCount >= 1
+      ? Math.floor(raw.installmentCount)
+      : null;
+
+  return {
+    id: raw.id,
+    serviceName:
+      (typeof raw.productName === 'string' && raw.productName.trim()) ||
+      (isVipOrder ? NEXUS_VIP_PLAN.name : `Central Fitness · ${areaLabel}`),
+    area,
+    areaLabel,
+    amountPaid: numericAmount,
+    currency: 'BRL',
+    purchasedAt,
+    expiresAt: cleanExpires,
+    accessStatus,
+    accessType,
+    installmentCount,
+    billingMethod: billingUpper || null,
+    invoiceUrl:
+      typeof raw.invoiceUrl === 'string' && isValidExternalHttpUrl(raw.invoiceUrl)
+        ? raw.invoiceUrl.trim()
+        : null,
+    source: raw.source === 'supabase_subscription' ? 'supabase_subscription' : 'supabase_order',
+  };
+}
+
+export function resolveEffectiveVipStatus(params: {
+  adminVipRecord?: VipEvaluationInput | null;
+  payments?: ClassifiedPaymentRecord[];
+  nowMs?: number;
+}): VipEvaluationResult {
+  const nowMs = params.nowMs ?? Date.now();
+  const direct = evaluateVipStatus(params.adminVipRecord, nowMs);
+  if (direct.isVip) return direct;
+
+  const paidVipOrder = (params.payments || []).find(
+    (p) => p.area === 'vip' && (p.accessStatus === 'VIP' || p.accessStatus === 'Ativo')
+  );
+  if (paidVipOrder) {
+    return {
+      isVip: true,
+      status: 'VIP',
+      expiresAt: paidVipOrder.expiresAt ?? null,
+      coveredAreas: ['treinamento', 'nutricao', 'marketing'],
+    };
+  }
+
+  if (direct.status === 'Expirado') return direct;
+  const expiredVipOrder = (params.payments || []).find(
+    (p) => p.area === 'vip' && p.accessStatus === 'Expirado'
+  );
+  if (expiredVipOrder) {
+    return {
+      isVip: false,
+      status: 'Expirado',
+      expiresAt: expiredVipOrder.expiresAt ?? null,
+      coveredAreas: ['treinamento', 'nutricao', 'marketing'],
+    };
+  }
+
+  return direct;
+}
+
+export type ManualGrantReasonKey =
+  | 'cortesia'
+  | 'parceria'
+  | 'convite'
+  | 'bonificacao'
+  | 'especial';
+
+export const MANUAL_GRANT_LABELS: Record<ManualGrantReasonKey, string> = {
+  cortesia: 'Cortesia',
+  parceria: 'Parceria',
+  convite: 'Convite',
+  bonificacao: 'Bonificação',
+  especial: 'Liberação Especial',
+};
+
+export interface ManualAccessInput {
+  category: CentralLeadArea;
+  active?: boolean;
+  expiresAt?: string | null;
+  grantType?: ManualGrantReasonKey;
+  reason?: string;
+  grantedByName?: string;
+  grantedByEmail?: string;
+  grantedAt?: string;
+}
+
+export interface ManualAccessEvaluation {
+  isActive: boolean;
+  status: 'Ativo' | 'Expirado' | 'Revogado';
+  expiresAt: string | null;
+}
+
+export function evaluateManualAccess(
+  record: Pick<ManualAccessInput, 'active' | 'expiresAt'> | null | undefined,
+  nowMs = Date.now()
+): ManualAccessEvaluation {
+  if (!record || record.active !== true) {
+    return {
+      isActive: false,
+      status: 'Revogado',
+      expiresAt: record?.expiresAt ?? null,
+    };
+  }
+  const cleanExpires =
+    typeof record.expiresAt === 'string' && record.expiresAt.trim()
+      ? record.expiresAt.trim()
+      : null;
+  if (cleanExpires) {
+    const expMs = Date.parse(cleanExpires);
+    if (!Number.isNaN(expMs) && expMs <= nowMs) {
+      return {
+        isActive: false,
+        status: 'Expirado',
+        expiresAt: cleanExpires,
+      };
+    }
+  }
+  return {
+    isActive: true,
+    status: 'Ativo',
+    expiresAt: cleanExpires,
+  };
+}
+
+export interface CategorySummaryEntry {
+  area: CentralLeadArea;
+  label: string;
+  route: '/central-fitness/treinamento' | '/central-fitness/nutricao' | '/central-fitness/marketing';
+  status: 'Ativo' | 'VIP' | 'Expirado' | 'Pendente';
+  sourceLabel: string;
+  expiresAt: string | null;
+}
+
+export function buildUserCategoriesSummary(params: {
+  payments: ClassifiedPaymentRecord[];
+  vip: VipEvaluationResult;
+  membershipFlags?: Partial<Record<CentralLeadArea, boolean>> | null;
+  manualAccesses?: ManualAccessInput[] | null;
+  nowMs?: number;
+}): CategorySummaryEntry[] {
+  const { payments, vip, membershipFlags, manualAccesses, nowMs = Date.now() } = params;
+  const areas: CentralLeadArea[] = ['treinamento', 'nutricao', 'marketing'];
+  const result: CategorySummaryEntry[] = [];
+
+  for (const area of areas) {
+    const label = CENTRAL_AREA_LABELS[area];
+    const route = CENTRAL_AREA_ROUTES[area];
+    const isVipForArea = vip.isVip && vip.coveredAreas.includes(area);
+
+    const areaPayments = payments.filter((p) => p.area === area);
+    const activePayment = areaPayments.find((p) => p.accessStatus === 'Ativo');
+    const pendingPayment = areaPayments.find((p) => p.accessStatus === 'Pendente');
+    const expiredPayment = areaPayments.find((p) => p.accessStatus === 'Expirado');
+
+    const areaManualGrants = (manualAccesses || []).filter((m) => m.category === area);
+    const activeManual = areaManualGrants.find((m) => evaluateManualAccess(m, nowMs).isActive);
+    const expiredManual = areaManualGrants.find(
+      (m) => m.active === true && evaluateManualAccess(m, nowMs).status === 'Expirado'
+    );
+    const hasMembershipFlag = Boolean(membershipFlags?.[area]);
+
+    if (isVipForArea) {
+      const extraLabel = activePayment
+        ? 'Acesso VIP + Compra ativa'
+        : activeManual
+          ? 'Acesso VIP + Acesso manual'
+          : 'Acesso VIP liberado';
+      result.push({
+        area,
+        label,
+        route,
+        status: 'VIP',
+        sourceLabel: extraLabel,
+        expiresAt: vip.expiresAt ?? activePayment?.expiresAt ?? activeManual?.expiresAt ?? null,
+      });
+    } else if (activePayment) {
+      result.push({
+        area,
+        label,
+        route,
+        status: 'Ativo',
+        sourceLabel: activePayment.serviceName,
+        expiresAt: activePayment.expiresAt,
+      });
+    } else if (activeManual) {
+      const grantLabel = activeManual.grantType
+        ? MANUAL_GRANT_LABELS[activeManual.grantType]
+        : 'Cortesia';
+      result.push({
+        area,
+        label,
+        route,
+        status: 'Ativo',
+        sourceLabel: `Acesso Manual · ${grantLabel}`,
+        expiresAt: activeManual.expiresAt ?? null,
+      });
+    } else if (hasMembershipFlag) {
+      result.push({
+        area,
+        label,
+        route,
+        status: 'Ativo',
+        sourceLabel: 'Liberado na Central Fitness',
+        expiresAt: null,
+      });
+    } else if (pendingPayment) {
+      result.push({
+        area,
+        label,
+        route,
+        status: 'Pendente',
+        sourceLabel: `${pendingPayment.serviceName} (aguardando pagamento)`,
+        expiresAt: pendingPayment.expiresAt,
+      });
+    } else if (expiredManual) {
+      const grantLabel = expiredManual.grantType
+        ? MANUAL_GRANT_LABELS[expiredManual.grantType]
+        : 'Cortesia';
+      result.push({
+        area,
+        label,
+        route,
+        status: 'Expirado',
+        sourceLabel: `Acesso Manual (${grantLabel}) expirado`,
+        expiresAt: expiredManual.expiresAt ?? null,
+      });
+    } else if (expiredPayment) {
+      result.push({
+        area,
+        label,
+        route,
+        status: 'Expirado',
+        sourceLabel: expiredPayment.serviceName,
+        expiresAt: expiredPayment.expiresAt,
+      });
+    }
+  }
+
+  return result;
+}
+
+export function formatCurrencyBRL(amount: number | null | undefined): string {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) {
+    return 'Cortesia / VIP';
+  }
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  }).format(amount);
+}
+
+function normalizeSearchToken(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function filterUsersByQuery<T extends { displayName?: string; email?: string }>(
+  users: T[],
+  searchQuery: string
+): T[] {
+  const token = normalizeSearchToken(searchQuery);
+  if (!token) return users;
+  return users.filter((u) => {
+    const nameMatch = normalizeSearchToken(u.displayName || '').includes(token);
+    const emailMatch = normalizeSearchToken(u.email || '').includes(token);
+    return nameMatch || emailMatch;
+  });
+}
+
+export function deduplicateRecipientUids(uids: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of uids) {
+    const clean = typeof raw === 'string' ? raw.trim() : '';
+    if (!clean || !/^[a-zA-Z0-9_-]{2,128}$/.test(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    result.push(clean);
+  }
+  return result;
+}
+
+export function canUserViewDelivery(params: {
+  viewerUid: string;
+  recipientUid: string;
+  isAdmin: boolean;
+  viewerLeadArea: CentralLeadArea | null;
+  deliveryArea: 'treinamento' | 'nutricao';
+}): boolean {
+  const { viewerUid, recipientUid, isAdmin, viewerLeadArea, deliveryArea } = params;
+  if (!viewerUid) return false;
+  if (isAdmin || viewerLeadArea === deliveryArea) return true;
+  return viewerUid === recipientUid;
+}
+
+export interface NotificationVisibilityInput {
+  scope: 'general' | 'category' | 'private';
+  category: CentralLeadArea | null;
+  recipientUid: string | null;
+}
+
+export function isNotificationVisibleToUser(params: {
+  notification: NotificationVisibilityInput;
+  activeCategories: CentralLeadArea[];
+  isVip: boolean;
+  vipCoveredAreas?: CentralLeadArea[];
+  viewerUid: string;
+}): boolean {
+  const { notification, activeCategories, isVip, vipCoveredAreas, viewerUid } = params;
+  if (!viewerUid) return false;
+
+  if (notification.scope === 'general') {
+    return true;
+  }
+
+  if (notification.scope === 'private') {
+    return Boolean(notification.recipientUid && notification.recipientUid === viewerUid);
+  }
+
+  if (notification.scope === 'category') {
+    if (!notification.category) return false;
+    if (isVip) {
+      const covered =
+        vipCoveredAreas && vipCoveredAreas.length > 0
+          ? vipCoveredAreas
+          : (['treinamento', 'nutricao', 'marketing'] as CentralLeadArea[]);
+      if (covered.includes(notification.category)) return true;
+    }
+    return activeCategories.includes(notification.category);
+  }
+
+  return false;
+}
+
+export function resolveCategoryMemberOrigins(params: {
+  paidActive: boolean;
+  manualActive: boolean;
+  vipActive: boolean;
+}): {
+  hasActiveAccess: boolean;
+  origins: Array<'pagamento' | 'manual' | 'vip'>;
+  primaryOrigin: 'pagamento' | 'manual' | 'vip' | null;
+} {
+  const origins: Array<'pagamento' | 'manual' | 'vip'> = [];
+  if (params.paidActive) origins.push('pagamento');
+  if (params.manualActive) origins.push('manual');
+  if (params.vipActive) origins.push('vip');
+
+  // Prioridade de exibição principal mantém clareza de pagamento/manual vs VIP sem ocultar origens paralelas
+  const primaryOrigin = params.paidActive
+    ? 'pagamento'
+    : params.manualActive
+      ? 'manual'
+      : params.vipActive
+        ? 'vip'
+        : null;
+
+  return {
+    hasActiveAccess: origins.length > 0,
+    origins,
+    primaryOrigin,
+  };
+}
+
+export function formatPtBrDateTimeFull(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(ms));
+}
+
+function isEmailOrPrefix(value: string, associatedEmail?: string | null): boolean {
+  if (!value) return true;
+  if (value.includes('@')) return true;
+  if (associatedEmail) {
+    const localPart = associatedEmail.trim().toLowerCase().split('@')[0];
+    if (localPart && value.toLowerCase() === localPart) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function resolveSafeFullName(
+  rawName: string | null | undefined,
+  fallback = 'Membro NEXUSFIT',
+  associatedEmail?: string | null
+): string {
+  const clean = String(rawName || '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim();
+  if (!clean || isEmailOrPrefix(clean, associatedEmail)) {
+    return fallback;
+  }
+  return clean;
+}
+
+export function pickBestPersonDisplayName(params: {
+  storedName?: string | null;
+  profileName?: string | null;
+  associatedEmail?: string | null;
+  fallback?: string;
+}): string {
+  const fallback = params.fallback ?? 'Membro NEXUSFIT';
+  const cleanStored = String(params.storedName || '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim();
+  const cleanProfile = String(params.profileName || '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim();
+
+  const profileValid =
+    cleanProfile && !isEmailOrPrefix(cleanProfile, params.associatedEmail);
+  const storedValid =
+    cleanStored && !isEmailOrPrefix(cleanStored, params.associatedEmail);
+
+  const isGenericRoleLabel = (val: string) =>
+    /^Responsável\b/i.test(val) ||
+    /^Treinador NEXUSFIT$/i.test(val) ||
+    /^Nutricionista NEXUSFIT$/i.test(val) ||
+    /^Equipe NEXUSFIT$/i.test(val) ||
+    /^Administração NEXUSFIT$/i.test(val) ||
+    /^Usuário NEXUSFIT$/i.test(val) ||
+    /^Aluno NEXUSFIT$/i.test(val) ||
+    /^Aluno$/i.test(val);
+
+  if (profileValid && (!storedValid || isGenericRoleLabel(cleanStored))) {
+    return cleanProfile;
+  }
+  if (storedValid) {
+    return cleanStored;
+  }
+  if (profileValid) {
+    return cleanProfile;
+  }
+  return fallback;
+}

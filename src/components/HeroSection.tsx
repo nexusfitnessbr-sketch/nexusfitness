@@ -108,25 +108,39 @@ export function HeroSection({
                   stroke="currentColor"
                   strokeWidth="1"
                   strokeDasharray="6 8"
+                  className="nexus-orbit-slow"
                 />
                 <circle
                   cx="180"
                   cy="180"
                   r="152"
                   fill="none"
-                  stroke="rgba(56, 189, 248, 0.45)"
+                  stroke="rgba(56, 189, 248, 0.48)"
                   strokeWidth="1.5"
                   strokeDasharray="90 30 20 30"
+                  className="nexus-orbit-reverse"
                 />
               </svg>
 
               <div className="absolute inset-0 flex items-center justify-center">
-                <div className="relative h-40 w-40 sm:h-60 sm:w-60 rounded-full p-1 bg-gradient-to-tr from-blue-700 via-sky-400 to-slate-200 shadow-[0_0_60px_rgba(14,165,233,0.28)]">
-                  <img
-                    src="/assets/aistudio/logonexus_84780210.jpg"
-                    alt="Emblema oficial NEXUSFIT"
-                    className="h-full w-full rounded-full object-cover"
+                <div className="group relative h-40 w-40 sm:h-60 sm:w-60 rounded-full p-[3px] nexus-ring-breath transition-transform duration-500 hover:scale-[1.015]">
+                  {/* Subtle rotating luminous rim */}
+                  <div
+                    aria-hidden="true"
+                    className="nexus-orbit-slow pointer-events-none absolute inset-0 rounded-full bg-[conic-gradient(from_0deg,rgba(56,189,248,0.9)_0deg,rgba(226,232,240,0.9)_48deg,rgba(29,78,216,0.45)_140deg,rgba(14,165,233,0.18)_240deg,rgba(56,189,248,0.9)_360deg)] opacity-90"
                   />
+                  {/* Soft outer halo */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -inset-2 rounded-full border border-sky-400/20 opacity-75 transition-opacity duration-500 group-hover:opacity-100"
+                  />
+                  <div className="relative h-full w-full rounded-full bg-[#050810] p-[2px]">
+                    <img
+                      src="/assets/aistudio/logonexus_84780210.jpg"
+                      alt="Emblema oficial NEXUSFIT"
+                      className="h-full w-full rounded-full object-cover"
+                    />
+                  </div>
                 </div>
               </div>
             </div>

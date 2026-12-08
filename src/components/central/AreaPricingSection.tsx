@@ -2,6 +2,7 @@
 // Os produtos vêm de /api/products (Supabase); o checkout abre no próprio site.
 import { useEffect, useState } from 'react';
 import { CheckoutModal, type CheckoutProduct } from './CheckoutModal';
+import { NexusVipCard } from './NexusVipCard';
 
 function formatBRL(value: number): string {
   return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -31,36 +32,40 @@ export function AreaPricingSection({ area, title }: { area: string; title: strin
   }, [area]);
 
   return (
-    <div className="nexus-glass rounded-2xl p-6 space-y-4">
-      <h2 className="font-display text-xl font-bold uppercase text-white">Planos · {title}</h2>
-      {loading ? (
-        <p className="text-sm text-slate-400">Carregando planos…</p>
-      ) : products.length === 0 ? (
-        <p className="text-sm text-slate-300">
-          Os planos desta área ainda não foram publicados. Fale com o responsável técnico ou volte em breve.
-        </p>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {products.map((product) => (
-            <div key={product.id} className="rounded-xl border border-slate-700 bg-slate-900/60 p-4 space-y-2">
-              <h3 className="font-bold text-white">{product.name}</h3>
-              {product.description && <p className="text-xs text-slate-300">{product.description}</p>}
-              <p className="text-lg font-bold text-emerald-400">{formatBRL(product.price)}</p>
-              <p className="text-[11px] text-slate-400">
-                {product.billing_type === 'PIX' ? 'Pagamento via Pix' : product.billing_type === 'CREDIT_CARD' ? 'Pagamento via cartão' : 'Pix ou cartão'}
-              </p>
-              <button
-                type="button"
-                onClick={() => setSelected(product)}
-                className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-emerald-400"
-              >
-                Comprar agora
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      {selected && <CheckoutModal product={selected} onClose={() => setSelected(null)} />}
+    <div className="space-y-5">
+      <div className="nexus-glass rounded-2xl p-6 space-y-4">
+        <h2 className="font-display text-xl font-bold uppercase text-white">Planos · {title}</h2>
+        {loading ? (
+          <p className="text-sm text-slate-400">Carregando planos…</p>
+        ) : products.length === 0 ? (
+          <p className="text-sm text-slate-300">
+            Os planos desta área ainda não foram publicados. Fale com o responsável técnico ou volte em breve.
+          </p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {products.map((product) => (
+              <div key={product.id} className="rounded-xl border border-slate-700 bg-slate-900/60 p-4 space-y-2">
+                <h3 className="font-bold text-white">{product.name}</h3>
+                {product.description && <p className="text-xs text-slate-300">{product.description}</p>}
+                <p className="text-lg font-bold text-emerald-400">{formatBRL(product.price)}</p>
+                <p className="text-[11px] text-slate-400">
+                  {product.billing_type === 'PIX' ? 'Pagamento via Pix' : product.billing_type === 'CREDIT_CARD' ? 'Pagamento via cartão' : 'Pix ou cartão'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSelected(product)}
+                  className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-emerald-400"
+                >
+                  Comprar agora
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {selected && <CheckoutModal product={selected} onClose={() => setSelected(null)} />}
+      </div>
+
+      <NexusVipCard compact />
     </div>
   );
 }

@@ -7,12 +7,15 @@ import {
   History,
   Lock,
   MessageSquareText,
+  Pencil,
+  Trash2,
   Video,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   getDocs,
   limit,
@@ -23,8 +26,10 @@ import {
 } from 'firebase/firestore';
 import { AreaPricingSection } from '../components/central/AreaPricingSection';
 import { AreaSalesPanel } from '../components/central/AreaSalesPanel';
+import { CategoryAccessManager } from '../components/central/CategoryAccessManager';
 import { MeetConsultationPanel } from '../components/central/MeetConsultationPanel';
 import { ProtectedEvolutionImage } from '../components/central/ProtectedEvolutionImage';
+import { StudentMultiSelector } from '../components/central/StudentMultiSelector';
 import { useAuth } from '../context/AuthContext';
 import { useCentralMembership } from '../hooks/useCentralMembership';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -32,12 +37,15 @@ import type {
   EvolutionEntryItem,
   EvolutionPoseLabel,
   NexusRoute,
+  NutritionContentType,
   NutritionPlanItem,
 } from '../types/nexus';
 import {
   canManageCentralArea,
+  canUserViewDelivery,
   CENTRAL_AREA_LEADS,
   formatPortugueseDate,
+  resolveSafeFullName,
 } from '../utils/nexusLogic';
 
 interface CentralNutricaoPageProps {
@@ -58,12 +66,13 @@ export function CentralNutricaoPage({
   onNavigate,
   onOpenAuth,
 }: CentralNutricaoPageProps) {
-  const { user, isAdmin, isVerified } = useAuth();
+  const { user, profile, isAdmin, isVerified, centralLeadArea, getIdToken } = useAuth();
   const {
     myMembership,
     students,
     loading: membershipLoading,
     registerMyMembership,
+    reloadMembership,
   } = useCentralMembership();
 
   const canManage = canManageCentralArea(
@@ -77,14 +86,22 @@ export function CentralNutricaoPage({
   );
 
   const [activeTab, setActiveTab] = useState<NutricaoTab>('planos');
-  const [selectedStudentUid, setSelectedStudentUid] = useState<string>('');
+  const [selectedStudentUid, setSelectedStudentUid] = useState<string>('all');
   const [plans, setPlans] = useState<NutritionPlanItem[]>([]);
   const [evolutions, setEvolutions] = useState<EvolutionEntryItem[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Plan Composer
+  // Plan / Content Composer & Multi-Recipient Delivery
   const [showForm, setShowForm] = useState(false);
+  const [editingPlan, setEditingPlan] = useState<NutritionPlanItem | null>(null);
+  const [deletingPlanId, setDeletingPlanId] = useState<string | null>(null);
+  const [selectedRecipientUids, setSelectedRecipientUids] = useState<string[]>([]);
+  const [selectedRecipientMeta, setSelectedRecipientMeta] = useState<
+    Record<string, { name: string; email: string }>
+  >({});
+  const [contentType, setContentType] = useState<NutritionContentType>('plano_alimentar');
   const [title, setTitle] = useState('');
   const [caloriesTarget, setCaloriesTarget] = useState(2400);
   const [proteinGrams, setProteinGrams] = useState(180);
@@ -104,14 +121,17 @@ export function CentralNutricaoPage({
   useEffect(() => {
     if (!canManage && user) {
       setSelectedStudentUid(user.uid);
-    } else if (canManage && !selectedStudentUid && students.length > 0) {
-      const enabled = students.find((s) => s.nutricaoEnabled) || students[0];
-      setSelectedStudentUid(enabled.uid);
     }
-  }, [canManage, selectedStudentUid, students, user]);
+  }, [canManage, user]);
 
   const activeTargetUid = canManage
-    ? selectedStudentUid || user?.uid || ''
+    ? selectedStudentUid === 'all'
+      ? ''
+      : selectedStudentUid
+    : user?.uid || '';
+
+  const meetTargetUid = canManage
+    ? activeTargetUid || students.find((s) => s.nutricaoEnabled)?.uid || students[0]?.uid || user?.uid || ''
     : user?.uid || '';
 
   const loadNutritionData = useCallback(async () => {
@@ -129,13 +149,13 @@ export function CentralNutricaoPage({
           ? query(
               collection(db, 'nutritionPlans'),
               where('studentUid', '==', activeTargetUid),
-              limit(30)
+              limit(60)
             )
-          : query(collection(db, 'nutritionPlans'), limit(30))
+          : query(collection(db, 'nutritionPlans'), limit(60))
         : query(
             collection(db, 'nutritionPlans'),
             where('studentUid', '==', user.uid),
-            limit(30)
+            limit(60)
           );
 
       const evoQ = canManage
@@ -152,15 +172,64 @@ export function CentralNutricaoPage({
             limit(30)
           );
 
-      const [planSnap, evoSnap] = await Promise.all([getDocs(planQ), getDocs(evoQ)]);
+      const token = await getIdToken().catch(() => null);
+      const deliveryQuery =
+        canManage && activeTargetUid
+          ? `?recipientUid=${encodeURIComponent(activeTargetUid)}`
+          : '';
 
-      const loadedPlans: NutritionPlanItem[] = [];
+      const [planSnap, evoSnap, supabaseResp] = await Promise.all([
+        getDocs(planQ),
+        getDocs(evoQ),
+        token
+          ? fetch(`/api/central/nutricao/deliveries${deliveryQuery}`, {
+              headers: { Authorization: `Bearer ${token}` },
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      const supabasePlans: NutritionPlanItem[] = [];
+      if (supabaseResp && supabaseResp.ok) {
+        const dJson = (await supabaseResp.json().catch(() => ({}))) as {
+          deliveries?: NutritionPlanItem[];
+        };
+        if (Array.isArray(dJson.deliveries)) {
+          for (const item of dJson.deliveries) {
+            if (
+              canUserViewDelivery({
+                viewerUid: user.uid,
+                recipientUid: item.studentUid,
+                isAdmin,
+                viewerLeadArea: centralLeadArea,
+                deliveryArea: 'nutricao',
+              })
+            ) {
+              supabasePlans.push({ ...item, source: 'supabase' });
+            }
+          }
+        }
+      }
+
+      const firestorePlans: NutritionPlanItem[] = [];
       planSnap.forEach((d) => {
         const data = d.data();
-        loadedPlans.push({
+        const studentUid = String(data.studentUid || '');
+        if (
+          !canUserViewDelivery({
+            viewerUid: user.uid,
+            recipientUid: studentUid,
+            isAdmin,
+            viewerLeadArea: centralLeadArea,
+            deliveryArea: 'nutricao',
+          })
+        )
+          return;
+        const createdAtMs = toMs(data.createdAt);
+        firestorePlans.push({
           id: d.id,
-          studentUid: String(data.studentUid || ''),
+          studentUid,
           studentName: String(data.studentName || 'Aluno'),
+          contentType: 'plano_alimentar',
           title: String(data.title || ''),
           caloriesTarget: Number(data.caloriesTarget || 0),
           proteinGrams: Number(data.proteinGrams || 0),
@@ -179,13 +248,21 @@ export function CentralNutricaoPage({
             : undefined,
           status: (data.status as 'active' | 'archived') || 'active',
           leadEmail: String(data.leadEmail || CENTRAL_AREA_LEADS.nutricao),
+          senderName: data.senderName
+            ? resolveSafeFullName(String(data.senderName), 'Nutricionista NEXUSFIT')
+            : undefined,
           authorId: String(data.authorId || ''),
-          createdAtMs: toMs(data.createdAt),
+          sentAtMs: createdAtMs,
+          createdAtMs,
           updatedAtMs: toMs(data.updatedAt),
+          source: 'firestore',
         });
       });
-      loadedPlans.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-      setPlans(loadedPlans);
+
+      const mergedPlans = [...supabasePlans, ...firestorePlans].sort(
+        (a, b) => b.updatedAtMs - a.updatedAtMs
+      );
+      setPlans(mergedPlans);
 
       const loadedEvos: EvolutionEntryItem[] = [];
       evoSnap.forEach((d) => {
@@ -217,60 +294,253 @@ export function CentralNutricaoPage({
     } finally {
       setDataLoading(false);
     }
-  }, [activeTargetUid, canManage, hasStudentAccess, isVerified, user]);
+  }, [activeTargetUid, canManage, centralLeadArea, getIdToken, hasStudentAccess, isAdmin, isVerified, user]);
 
   useEffect(() => {
     void loadNutritionData();
   }, [loadNutritionData]);
 
+  const resetPlanForm = () => {
+    setEditingPlan(null);
+    setContentType('plano_alimentar');
+    setTitle('');
+    setCaloriesTarget(2400);
+    setProteinGrams(180);
+    setCarbsGrams(260);
+    setFatsGrams(70);
+    setHydrationLiters(3.5);
+    setMealsText('');
+    setGuidelinesText('');
+    setSupplementsText('');
+    setProfessionalNotes('');
+    setSelectedRecipientUids([]);
+    setSelectedRecipientMeta({});
+    setShowForm(false);
+  };
+
+  const openCreatePlanForm = () => {
+    if (showForm && !editingPlan) {
+      resetPlanForm();
+      return;
+    }
+    setEditingPlan(null);
+    setContentType('plano_alimentar');
+    setTitle('');
+    setMealsText('');
+    setGuidelinesText('');
+    setSupplementsText('');
+    setProfessionalNotes('');
+    if (activeTargetUid) {
+      const pre = students.find((s) => s.uid === activeTargetUid);
+      setSelectedRecipientUids([activeTargetUid]);
+      if (pre) {
+        setSelectedRecipientMeta({
+          [activeTargetUid]: { name: pre.displayName, email: pre.email },
+        });
+      }
+    } else {
+      setSelectedRecipientUids([]);
+      setSelectedRecipientMeta({});
+    }
+    setShowForm(true);
+  };
+
+  const openEditPlanForm = (plan: NutritionPlanItem) => {
+    setErrorMsg(null);
+    setFeedbackMsg(null);
+    setEditingPlan(plan);
+    setContentType(plan.contentType || 'plano_alimentar');
+    setTitle(plan.title);
+    setCaloriesTarget(plan.caloriesTarget || 2000);
+    setProteinGrams(plan.proteinGrams || 150);
+    setCarbsGrams(plan.carbsGrams || 200);
+    setFatsGrams(plan.fatsGrams || 60);
+    setHydrationLiters(plan.hydrationLiters || 3);
+    setMealsText(plan.mealsText);
+    setGuidelinesText(plan.guidelinesText || '');
+    setSupplementsText(plan.supplementsText || '');
+    setProfessionalNotes(plan.professionalNotes || '');
+    setSelectedRecipientUids([plan.studentUid]);
+    setShowForm(true);
+  };
+
   const handleSavePlan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !canManage || !activeTargetUid) return;
-    setSaving(true);
+    if (!user || !canManage) return;
+    setErrorMsg(null);
     setFeedbackMsg(null);
 
-    const targetStudent = students.find((s) => s.uid === activeTargetUid);
-    const targetName =
-      targetStudent?.displayName || user.displayName || 'Aluno NEXUSFIT';
+    if (editingPlan) {
+      setSaving(true);
+      try {
+        if (editingPlan.source === 'supabase') {
+          const token = await getIdToken();
+          if (!token) throw new Error('Sessão expirada. Entre novamente.');
+          const resp = await fetch(
+            `/api/central/nutricao/deliveries/${encodeURIComponent(editingPlan.id)}`,
+            {
+              method: 'PATCH',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                contentType,
+                title: title.trim().slice(0, 140),
+                caloriesTarget: Math.round(caloriesTarget),
+                proteinGrams: Math.round(proteinGrams),
+                carbsGrams: Math.round(carbsGrams),
+                fatsGrams: Math.round(fatsGrams),
+                hydrationLiters: Number(hydrationLiters) || 3,
+                mealsText: mealsText.trim().slice(0, 6000),
+                guidelinesText: guidelinesText.trim().slice(0, 3000) || null,
+                supplementsText: supplementsText.trim().slice(0, 2000) || null,
+                professionalNotes: professionalNotes.trim().slice(0, 2000) || null,
+              }),
+            }
+          );
+          if (!resp.ok) {
+            const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errJson.error || 'Não foi possível atualizar o conteúdo.');
+          }
+        } else {
+          const updatePayload: Record<string, unknown> = {
+            title: title.trim().slice(0, 140),
+            caloriesTarget: Math.max(600, Math.round(caloriesTarget)),
+            proteinGrams: Math.max(20, Math.round(proteinGrams)),
+            carbsGrams: Math.max(0, Math.round(carbsGrams)),
+            fatsGrams: Math.max(10, Math.round(fatsGrams)),
+            hydrationLiters: Math.max(0.5, Number(hydrationLiters) || 3),
+            mealsText: mealsText.trim().slice(0, 6000),
+            updatedAt: serverTimestamp(),
+          };
+          if (guidelinesText.trim()) {
+            updatePayload.guidelinesText = guidelinesText.trim().slice(0, 3000);
+          }
+          if (supplementsText.trim()) {
+            updatePayload.supplementsText = supplementsText.trim().slice(0, 2000);
+          }
+          if (professionalNotes.trim()) {
+            updatePayload.professionalNotes = professionalNotes.trim().slice(0, 2000);
+          }
+          await updateDoc(doc(db, 'nutritionPlans', editingPlan.id), updatePayload);
+        }
 
+        resetPlanForm();
+        setFeedbackMsg('Conteúdo nutricional atualizado com sucesso.');
+        await loadNutritionData();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Erro ao atualizar conteúdo nutricional.'
+        );
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    const recipients = Array.from(new Set(selectedRecipientUids));
+    if (recipients.length === 0) {
+      setErrorMsg('Selecione pelo menos um aluno para enviar o conteúdo nutricional.');
+      return;
+    }
+
+    setSaving(true);
     try {
-      const payload: Record<string, unknown> = {
-        studentUid: activeTargetUid,
-        studentName: targetName.slice(0, 80),
-        title: title.trim().slice(0, 140),
-        caloriesTarget: Math.round(caloriesTarget),
-        proteinGrams: Math.round(proteinGrams),
-        carbsGrams: Math.round(carbsGrams),
-        fatsGrams: Math.round(fatsGrams),
-        hydrationLiters: Number(hydrationLiters) || 3,
-        mealsText: mealsText.trim().slice(0, 6000),
-        status: 'active',
-        leadEmail: CENTRAL_AREA_LEADS.nutricao,
-        authorId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (guidelinesText.trim()) {
-        payload.guidelinesText = guidelinesText.trim().slice(0, 3000);
-      }
-      if (supplementsText.trim()) {
-        payload.supplementsText = supplementsText.trim().slice(0, 2000);
-      }
-      if (professionalNotes.trim()) {
-        payload.professionalNotes = professionalNotes.trim().slice(0, 2000);
+      const token = await getIdToken();
+      let persistedViaSupabase = false;
+
+      if (token) {
+        const resp = await fetch('/api/central/nutricao/deliveries', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            recipientUids: recipients,
+            recipientsMeta: selectedRecipientMeta,
+            senderName: resolveSafeFullName(
+              profile?.displayName || user.displayName,
+              'Nutricionista NEXUSFIT',
+              user.email
+            ),
+            contentType,
+            title: title.trim().slice(0, 140),
+            caloriesTarget: Math.round(caloriesTarget),
+            proteinGrams: Math.round(proteinGrams),
+            carbsGrams: Math.round(carbsGrams),
+            fatsGrams: Math.round(fatsGrams),
+            hydrationLiters: Number(hydrationLiters) || 3,
+            mealsText: mealsText.trim().slice(0, 6000),
+            guidelinesText: guidelinesText.trim().slice(0, 3000) || undefined,
+            supplementsText: supplementsText.trim().slice(0, 2000) || undefined,
+            professionalNotes: professionalNotes.trim().slice(0, 2000) || undefined,
+          }),
+        });
+        if (resp.ok) {
+          const data = (await resp.json().catch(() => ({}))) as {
+            supabaseTableReady?: boolean;
+          };
+          persistedViaSupabase = Boolean(data.supabaseTableReady);
+        } else if (resp.status >= 400 && resp.status < 500) {
+          const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errJson.error || 'Não foi possível enviar o conteúdo.');
+        }
       }
 
-      await addDoc(collection(db, 'nutritionPlans'), payload);
-      setTitle('');
-      setMealsText('');
-      setGuidelinesText('');
-      setSupplementsText('');
-      setProfessionalNotes('');
-      setShowForm(false);
-      setFeedbackMsg('Plano alimentar personalizado publicado com sucesso.');
+      if (!persistedViaSupabase) {
+        await Promise.all(
+          recipients.map((uid) => {
+            const st = students.find((s) => s.uid === uid);
+            const meta = selectedRecipientMeta[uid];
+            const targetName = meta?.name || st?.displayName || 'Aluno NEXUSFIT';
+            const payload: Record<string, unknown> = {
+              studentUid: uid,
+              studentName: resolveSafeFullName(targetName, 'Aluno NEXUSFIT').slice(0, 80),
+              title: title.trim().slice(0, 140),
+              caloriesTarget: Math.max(600, Math.round(caloriesTarget)),
+              proteinGrams: Math.max(20, Math.round(proteinGrams)),
+              carbsGrams: Math.max(0, Math.round(carbsGrams)),
+              fatsGrams: Math.max(10, Math.round(fatsGrams)),
+              hydrationLiters: Math.max(0.5, Number(hydrationLiters) || 3),
+              mealsText: mealsText.trim().slice(0, 6000),
+              status: 'active',
+              senderName: resolveSafeFullName(
+                profile?.displayName || user.displayName,
+                'Nutricionista NEXUSFIT',
+                user.email
+              ).slice(0, 80),
+              leadEmail: (user.email || CENTRAL_AREA_LEADS.nutricao).slice(0, 254),
+              authorId: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            };
+            if (guidelinesText.trim()) {
+              payload.guidelinesText = guidelinesText.trim().slice(0, 3000);
+            }
+            if (supplementsText.trim()) {
+              payload.supplementsText = supplementsText.trim().slice(0, 2000);
+            }
+            if (professionalNotes.trim()) {
+              payload.professionalNotes = professionalNotes.trim().slice(0, 2000);
+            }
+            return addDoc(collection(db, 'nutritionPlans'), payload);
+          })
+        );
+      }
+
+      resetPlanForm();
+      setFeedbackMsg(
+        recipients.length === 1
+          ? 'Conteúdo nutricional enviado individualmente para o aluno selecionado.'
+          : `Conteúdo nutricional enviado para ${recipients.length} alunos selecionados.`
+      );
       await loadNutritionData();
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'nutritionPlans');
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Não foi possível enviar o conteúdo.'
+      );
     } finally {
       setSaving(false);
     }
@@ -280,13 +550,61 @@ export function CentralNutricaoPage({
     if (!canManage) return;
     const next = plan.status === 'active' ? 'archived' : 'active';
     try {
-      await updateDoc(doc(db, 'nutritionPlans', plan.id), {
-        status: next,
-        updatedAt: serverTimestamp(),
-      });
+      if (plan.source === 'supabase') {
+        const token = await getIdToken();
+        if (!token) throw new Error('Sessão expirada.');
+        const resp = await fetch(
+          `/api/central/nutricao/deliveries/${encodeURIComponent(plan.id)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ status: next }),
+          }
+        );
+        if (!resp.ok) throw new Error('Falha ao atualizar status.');
+      } else {
+        await updateDoc(doc(db, 'nutritionPlans', plan.id), {
+          status: next,
+          updatedAt: serverTimestamp(),
+        });
+      }
       await loadNutritionData();
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `nutritionPlans/${plan.id}`);
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Não foi possível atualizar o status.'
+      );
+    }
+  };
+
+  const handleDeletePlan = async (plan: NutritionPlanItem) => {
+    if (!canManage) return;
+    setErrorMsg(null);
+    setFeedbackMsg(null);
+    try {
+      if (plan.source === 'supabase') {
+        const token = await getIdToken();
+        if (!token) throw new Error('Sessão expirada.');
+        const resp = await fetch(
+          `/api/central/nutricao/deliveries/${encodeURIComponent(plan.id)}`,
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+        if (!resp.ok) throw new Error('Falha ao excluir conteúdo enviado.');
+      } else {
+        await deleteDoc(doc(db, 'nutritionPlans', plan.id));
+      }
+      setDeletingPlanId(null);
+      setFeedbackMsg('Conteúdo nutricional excluído com sucesso.');
+      await loadNutritionData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Não foi possível excluir o conteúdo.'
+      );
     }
   };
 
@@ -329,19 +647,21 @@ export function CentralNutricaoPage({
           </p>
         </div>
 
-        {canManage && students.length > 0 && (
+        {canManage && (
           <div className="w-full lg:w-80">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-              Aluno Selecionado ({students.length})
+              Filtrar por Aluno ({students.length})
             </label>
             <select
-              value={activeTargetUid}
+              value={selectedStudentUid}
               onChange={(e) => setSelectedStudentUid(e.target.value)}
               className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white focus:border-sky-400 focus:outline-none"
             >
+              <option value="all">Todos os alunos com envio</option>
               {students.map((st) => (
                 <option key={st.uid} value={st.uid}>
-                  {st.displayName} {st.nutricaoEnabled ? '· Ativo' : '· Pendente'}
+                  {resolveSafeFullName(st.displayName, 'Aluno NEXUSFIT', st.email)}{' '}
+                  {st.nutricaoEnabled ? '· Ativo' : '· Pendente'}
                 </option>
               ))}
             </select>
@@ -396,6 +716,17 @@ export function CentralNutricaoPage({
       ) : (
         <>
           {canManage && <AreaSalesPanel area="nutricao" title="Nutrição" />}
+          {canManage && (
+            <CategoryAccessManager
+              area="nutricao"
+              onMembershipChanged={reloadMembership}
+            />
+          )}
+          {errorMsg && (
+            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+              {errorMsg}
+            </div>
+          )}
           {feedbackMsg && (
             <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
               {feedbackMsg}
@@ -456,11 +787,11 @@ export function CentralNutricaoPage({
                 {canManage && (
                   <button
                     type="button"
-                    onClick={() => setShowForm((v) => !v)}
+                    onClick={openCreatePlanForm}
                     className="inline-flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-sky-400"
                   >
                     <FilePlus2 className="h-4 w-4" aria-hidden="true" />
-                    <span>{showForm ? 'Fechar Formulário' : 'Novo Plano Alimentar'}</span>
+                    <span>{showForm ? 'Fechar Formulário' : 'Enviar Conteúdo / Plano'}</span>
                   </button>
                 )}
               </div>
@@ -468,21 +799,76 @@ export function CentralNutricaoPage({
               {canManage && showForm && (
                 <form
                   onSubmit={handleSavePlan}
-                  className="nexus-glass rounded-2xl p-6 space-y-4"
+                  className="nexus-glass rounded-2xl p-6 space-y-5"
                 >
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Título do Protocolo Nutricional *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={140}
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      placeholder="Ex.: Protocolo Recomposição Corporal · Ciclo 1"
-                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+                    <h3 className="font-display text-lg font-bold uppercase text-white">
+                      {editingPlan
+                        ? `Editar Conteúdo · ${editingPlan.studentName}`
+                        : 'Envio Personalizado de Conteúdo Nutricional'}
+                    </h3>
+                    {editingPlan && (
+                      <button
+                        type="button"
+                        onClick={resetPlanForm}
+                        className="text-xs font-semibold text-slate-400 hover:text-white"
+                      >
+                        Cancelar edição
+                      </button>
+                    )}
+                  </div>
+
+                  {!editingPlan ? (
+                    <StudentMultiSelector
+                      area="nutricao"
+                      selectedUids={selectedRecipientUids}
+                      onChange={(uids, meta) => {
+                        setSelectedRecipientUids(uids);
+                        setSelectedRecipientMeta(meta);
+                      }}
+                      fallbackStudents={students}
+                      disabled={saving}
                     />
+                  ) : (
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 text-xs text-slate-300">
+                      Destinatário:{' '}
+                      <strong className="text-white">
+                        {resolveSafeFullName(editingPlan.studentName, 'Aluno NEXUSFIT')}
+                      </strong>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Tipo de Envio *
+                      </label>
+                      <select
+                        value={contentType}
+                        onChange={(e) =>
+                          setContentType(e.target.value as NutritionContentType)
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+                      >
+                        <option value="plano_alimentar">Plano Alimentar</option>
+                        <option value="orientacao">Orientação Nutricional</option>
+                        <option value="material">Material Complementar</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Título do Conteúdo / Protocolo Nutricional *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={140}
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        placeholder="Ex.: Protocolo Recomposição Corporal · Ciclo 1"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -611,13 +997,28 @@ export function CentralNutricaoPage({
                     />
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="flex justify-end gap-3">
+                    {editingPlan && (
+                      <button
+                        type="button"
+                        onClick={resetPlanForm}
+                        className="rounded-lg border border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-300 hover:text-white"
+                      >
+                        Cancelar
+                      </button>
+                    )}
                     <button
                       type="submit"
                       disabled={saving}
                       className="rounded-lg bg-sky-500 px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-sky-400 disabled:opacity-60"
                     >
-                      {saving ? 'Publicando...' : 'Publicar Plano Alimentar'}
+                      {saving
+                        ? 'Salvando...'
+                        : editingPlan
+                          ? 'Salvar Alterações'
+                          : selectedRecipientUids.length > 1
+                            ? `Enviar Conteúdo (${selectedRecipientUids.length} alunos)`
+                            : 'Salvar e Enviar Conteúdo'}
                     </button>
                   </div>
                 </form>
@@ -646,7 +1047,7 @@ export function CentralNutricaoPage({
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800/80 pb-4">
                         <div className="space-y-1">
-                          <div className="flex items-center gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
                             <span
                               className={`rounded px-2 py-0.5 font-semibold border ${
                                 plan.status === 'active'
@@ -656,6 +1057,13 @@ export function CentralNutricaoPage({
                             >
                               {plan.status === 'active' ? 'Plano Vigente' : 'Histórico'}
                             </span>
+                            <span className="rounded border border-sky-400/30 bg-sky-500/10 px-2 py-0.5 font-semibold text-sky-300">
+                              {plan.contentType === 'orientacao'
+                                ? 'Orientação Nutricional'
+                                : plan.contentType === 'material'
+                                  ? 'Material Complementar'
+                                  : 'Plano Alimentar'}
+                            </span>
                             <span className="text-slate-400 tabular-nums">
                               Atualizado em{' '}
                               {new Date(plan.updatedAtMs).toLocaleDateString('pt-BR')}
@@ -664,16 +1072,64 @@ export function CentralNutricaoPage({
                           <h3 className="font-display text-xl sm:text-2xl font-bold uppercase text-white">
                             {plan.title}
                           </h3>
+                          <p className="text-[11px] text-slate-400 tabular-nums">
+                            Para:{' '}
+                            <strong className="text-slate-200">
+                              {resolveSafeFullName(plan.studentName, 'Aluno NEXUSFIT')}
+                            </strong>{' '}
+                            · Enviado por{' '}
+                            <strong className="text-slate-300">
+                              {resolveSafeFullName(plan.senderName, 'Nutricionista NEXUSFIT')}
+                            </strong>{' '}
+                            em {new Date(plan.sentAtMs || plan.updatedAtMs).toLocaleDateString('pt-BR')}
+                          </p>
                         </div>
 
                         {canManage && (
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleStatus(plan)}
-                            className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
-                          >
-                            {plan.status === 'active' ? 'Mover para Histórico' : 'Tornar Vigente'}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openEditPlanForm(plan)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/20"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Editar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleStatus(plan)}
+                              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                            >
+                              {plan.status === 'active' ? 'Mover para Histórico' : 'Tornar Vigente'}
+                            </button>
+                            {deletingPlanId === plan.id ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeletePlan(plan)}
+                                  className="rounded-lg bg-rose-500 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-rose-400"
+                                >
+                                  Confirmar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingPlanId(null)}
+                                  className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setDeletingPlanId(plan.id)}
+                                aria-label={`Excluir conteúdo ${plan.title}`}
+                                className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-500/15"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
 
@@ -870,7 +1326,7 @@ export function CentralNutricaoPage({
               areaTitle="Nutrição"
               canManage={canManage}
               students={students}
-              selectedStudentUid={activeTargetUid}
+              selectedStudentUid={meetTargetUid}
             />
           )}
         </>

@@ -4,8 +4,9 @@
 // até a Edge Function create-payment, que o repassa ao Asaas na criação
 // da cobrança. O preço vem do servidor, nunca do navegador.
 import { CheckCircle2, Copy, CreditCard, Loader2, QrCode, ShieldCheck, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { buildInstallmentOptions } from '../../utils/nexusLogic';
 
 export interface CheckoutProduct {
   id: string;
@@ -14,6 +15,7 @@ export interface CheckoutProduct {
   description: string;
   price: number;
   billing_type: string;
+  max_installments?: number;
   active?: boolean;
 }
 
@@ -30,10 +32,20 @@ function formatBRL(value: number): string {
 
 export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
   const { user } = useAuth();
+  const cardAvailable = product.billing_type === 'CREDIT_CARD' || product.billing_type === 'BOTH';
+  const pixAvailable = product.billing_type === 'PIX' || product.billing_type === 'BOTH';
+  const maxInstallments =
+    product.max_installments ?? (product.area === 'vip' ? 12 : 1);
+
   const [name, setName] = useState(user?.displayName || '');
   const [email, setEmail] = useState(user?.email || '');
   const [cpf, setCpf] = useState('');
-  const [billingType, setBillingType] = useState<'PIX' | 'CREDIT_CARD'>('PIX');
+  const [billingType, setBillingType] = useState<'PIX' | 'CREDIT_CARD'>(() =>
+    product.area === 'vip' && cardAvailable ? 'CREDIT_CARD' : pixAvailable ? 'PIX' : 'CREDIT_CARD'
+  );
+  const [installmentCount, setInstallmentCount] = useState<number>(() =>
+    product.area === 'vip' && maxInstallments >= 12 ? 12 : 1
+  );
   const [cardHolder, setCardHolder] = useState('');
   const [cardNumber, setCardNumber] = useState('');
   const [cardExpiry, setCardExpiry] = useState('');
@@ -47,15 +59,21 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
   const [copied, setCopied] = useState(false);
   const pollRef = useRef<number | null>(null);
 
-  const cardAvailable = product.billing_type === 'CREDIT_CARD' || product.billing_type === 'BOTH';
-  const pixAvailable = product.billing_type === 'PIX' || product.billing_type === 'BOTH';
+  const installmentOptions = useMemo(
+    () => buildInstallmentOptions(product.price, maxInstallments),
+    [maxInstallments, product.price]
+  );
+
+  const selectedInstallment =
+    installmentOptions.find((o) => o.count === installmentCount) ||
+    installmentOptions[0];
 
   useEffect(() => {
-    if (!pixAvailable) setBillingType('CREDIT_CARD');
+    if (!pixAvailable && cardAvailable) setBillingType('CREDIT_CARD');
     return () => {
       if (pollRef.current) window.clearInterval(pollRef.current);
     };
-  }, [pixAvailable]);
+  }, [cardAvailable, pixAvailable]);
 
   useEffect(() => {
     if (step !== 'pix' || !orderId) return;
@@ -108,6 +126,9 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
       };
       if (billingType === 'CREDIT_CARD') {
         const [mm, yy] = cardExpiry.split('/');
+        if (maxInstallments > 1 && installmentCount > 1) {
+          body.installmentCount = installmentCount;
+        }
         body.creditCard = {
           holderName: cardHolder.trim(),
           number: cardNumber.replace(/\D/g, ''),
@@ -174,7 +195,14 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
           <div>
             <h2 className="font-display text-xl font-bold uppercase text-white">Checkout seguro</h2>
             <p className="text-sm text-slate-300">{product.name}</p>
-            <p className="text-lg font-bold text-emerald-400">{formatBRL(product.price)}</p>
+            <p className="text-lg font-bold text-emerald-400">
+              {formatBRL(product.price)}
+              {maxInstallments > 1 && (
+                <span className="ml-2 text-xs font-semibold text-amber-300">
+                  (ou até {maxInstallments}x de {formatBRL(product.price / maxInstallments)})
+                </span>
+              )}
+            </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Fechar checkout" className="rounded-lg border border-slate-700 p-2 text-slate-300 hover:text-white">
             <X className="h-4 w-4" aria-hidden="true" />
@@ -191,7 +219,8 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
               )}
               {cardAvailable && (
                 <button type="button" onClick={() => setBillingType('CREDIT_CARD')} className={`rounded-xl border px-3 py-3 text-sm font-bold ${billingType === 'CREDIT_CARD' ? 'border-sky-400 bg-sky-400/10 text-sky-300' : 'border-slate-700 text-slate-300'}`}>
-                  <CreditCard className="h-4 w-4 inline mr-2" aria-hidden="true" /> Cartão
+                  <CreditCard className="h-4 w-4 inline mr-2" aria-hidden="true" />
+                  {maxInstallments > 1 ? `Cartão (até ${maxInstallments}x)` : 'Cartão'}
                 </button>
               )}
             </div>
@@ -211,6 +240,22 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
 
             {billingType === 'CREDIT_CARD' && (
               <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                {maxInstallments > 1 && (
+                  <label className="block text-xs font-semibold text-slate-300">
+                    Parcelamento no cartão (sem juros)
+                    <select
+                      value={installmentCount}
+                      onChange={(e) => setInstallmentCount(Number(e.target.value))}
+                      className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"
+                    >
+                      {installmentOptions.map((opt) => (
+                        <option key={opt.count} value={opt.count}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label className="block text-xs font-semibold text-slate-300">
                   Nome no cartão
                   <input value={cardHolder} onChange={(e) => setCardHolder(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" autoComplete="cc-name" />
@@ -235,7 +280,11 @@ export function CheckoutModal({ product, onClose }: CheckoutModalProps) {
             {error && <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{error}</p>}
             <button type="button" onClick={() => void submit()} disabled={busy} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold uppercase tracking-wider text-slate-950 hover:bg-emerald-400 disabled:opacity-60">
               {busy ? <Loader2 className="h-4 w-4 animate-spin inline mr-2" aria-hidden="true" /> : null}
-              {billingType === 'PIX' ? 'Gerar Pix' : `Pagar ${formatBRL(product.price)}`}
+              {billingType === 'PIX'
+                ? `Gerar Pix · ${formatBRL(product.price)}`
+                : selectedInstallment && selectedInstallment.count > 1
+                  ? `Pagar ${selectedInstallment.count}x de ${formatBRL(selectedInstallment.perInstallment)}`
+                  : `Pagar ${formatBRL(product.price)}`}
             </button>
             <p className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />

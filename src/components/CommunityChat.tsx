@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  Crown,
   Lock,
   MailCheck,
   MessageSquare,
@@ -41,11 +42,13 @@ export function CommunityChat({ onOpenAuth }: CommunityChatProps) {
     isAdmin,
     isVerified,
     isBanned,
+    isVip,
     resendVerificationEmail,
     refreshAuthUser,
   } = useAuth();
 
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [vipUids, setVipUids] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
@@ -109,6 +112,38 @@ export function CommunityChat({ onOpenAuth }: CommunityChatProps) {
       chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
     }
   }, [messages.length]);
+
+  // Resolve selos VIP ativos dos autores visíveis no chat via backend
+  useEffect(() => {
+    const uniqueAuthorIds = Array.from(
+      new Set(messages.map((m) => m.authorId).filter(Boolean))
+    );
+    if (uniqueAuthorIds.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const resp = await fetch(
+          `/api/community/vip-uids?uids=${encodeURIComponent(uniqueAuthorIds.join(','))}`
+        );
+        if (!resp.ok || cancelled) return;
+        const data = (await resp.json()) as { vipUids?: string[] };
+        if (Array.isArray(data.vipUids) && !cancelled) {
+          const map: Record<string, boolean> = {};
+          for (const uid of data.vipUids) {
+            map[uid] = true;
+          }
+          setVipUids(map);
+        }
+      } catch {
+        // Silencioso se o servidor não responder
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [messages]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -301,6 +336,15 @@ export function CommunityChat({ onOpenAuth }: CommunityChatProps) {
                         <span className="truncate font-semibold text-white">
                           {msg.authorName}
                         </span>
+                        {(vipUids[msg.authorId] || (isSelf && isVip)) && (
+                          <span
+                            aria-label="Membro VIP"
+                            className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-400/45 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200"
+                          >
+                            <Crown className="h-2.5 w-2.5 text-amber-300" aria-hidden="true" />
+                            <span>VIP</span>
+                          </span>
+                        )}
                         {msg.authorRole === 'admin' && (
                           <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-400">
                             · Admin

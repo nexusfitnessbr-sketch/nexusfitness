@@ -343,6 +343,23 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidVipAccess(data, userId) {
+      return data.keys().hasAll(['uid', 'active', 'areas', 'allAreas', 'grantedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'active', 'areas', 'allAreas', 'grantedBy', 'note', 'expiresAt', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.active is bool
+        && data.allAreas is bool
+        && data.areas is list && data.areas.size() <= 3
+        && (data.areas.size() < 1 || data.areas[0] in ['treinamento', 'nutricao', 'marketing'])
+        && (data.areas.size() < 2 || data.areas[1] in ['treinamento', 'nutricao', 'marketing'])
+        && (data.areas.size() < 3 || data.areas[2] in ['treinamento', 'nutricao', 'marketing'])
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 254
+        && (!('note' in data) || (data.note is string && data.note.size() <= 240))
+        && (!('expiresAt' in data) || data.expiresAt == null || (data.expiresAt is string && data.expiresAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     match /users/{userId} {
@@ -725,6 +742,23 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isCentralStaff(existing().area);
       allow delete: if isVerified() && isValidId(consultationId) && isCentralStaff(existing().area);
+    }
+
+    match /vipAccess/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidVipAccess(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(userId)
+        && isValidVipAccess(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
     }
   }
 }

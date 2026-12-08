@@ -1,7 +1,9 @@
 import {
   Activity,
   AlertTriangle,
+  Bell,
   CheckCircle2,
+  Crown,
   Edit3,
   FolderPlus,
   HardDrive,
@@ -11,10 +13,12 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Send,
   Shield,
   Sparkles,
   Trash2,
   Users,
+  X,
   Youtube,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -32,23 +36,32 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
+import { emitNotificationsUpdated } from '../hooks/useNotifications';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import type {
+  CentralAreaKey,
   ChatMessageItem,
   NewsArticleItem,
+  NexusRoute,
   OfficialPostItem,
   StorageDiagnostics,
   SyncLogItem,
   UserProfile,
   VideoCategoryItem,
   VideoItem,
+  VipAccessRecord,
   YoutubeConfig,
 } from '../types/nexus';
 import {
+  CENTRAL_AREA_LABELS,
+  evaluateVipStatus,
   extractYoutubeChannelInput,
   formatPortugueseDate,
+  normalizeCentralArea,
+  resolveSafeFullName,
   slugifyCategory,
 } from '../utils/nexusLogic';
+import { CategoryAccessManager } from './central/CategoryAccessManager';
 import { OfficialPostEditorModal } from './OfficialPostEditorModal';
 
 interface AdminPanelProps {
@@ -72,6 +85,7 @@ type AdminTab =
   | 'categories'
   | 'news'
   | 'chat'
+  | 'notifications'
   | 'users';
 
 interface ServerAdminStatus {
@@ -99,7 +113,7 @@ export function AdminPanel({
   onNewsUpdatedFromServer,
   onVideosUpdatedFromServer,
 }: AdminPanelProps) {
-  const { user, isAdmin, getIdToken } = useAuth();
+  const { user, profile, isAdmin, getIdToken } = useAuth();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
 
   const [channelInput, setChannelInput] = useState(youtubeConfig.channelId || '');
@@ -118,9 +132,28 @@ export function AdminPanel({
   const [editingOfficialPost, setEditingOfficialPost] = useState<OfficialPostItem | null>(null);
 
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [vipMap, setVipMap] = useState<Record<string, VipAccessRecord>>({});
+  const [editingVipUser, setEditingVipUser] = useState<UserProfile | null>(null);
+  const [vipFormActive, setVipFormActive] = useState(true);
+  const [vipFormAllAreas, setVipFormAllAreas] = useState(true);
+  const [vipFormAreas, setVipFormAreas] = useState<CentralAreaKey[]>([
+    'treinamento',
+    'nutricao',
+    'marketing',
+  ]);
+  const [vipFormExpiresDate, setVipFormExpiresDate] = useState('');
+  const [vipFormNote, setVipFormNote] = useState('');
+  const [savingVip, setSavingVip] = useState(false);
+
   const [chatMessages, setChatMessages] = useState<ChatMessageItem[]>([]);
   const [syncLogs, setSyncLogs] = useState<SyncLogItem[]>([]);
   const [serverStatus, setServerStatus] = useState<ServerAdminStatus | null>(null);
+
+  const [generalNotifTitle, setGeneralNotifTitle] = useState('');
+  const [generalNotifMessage, setGeneralNotifMessage] = useState('');
+  const [generalNotifRoute, setGeneralNotifRoute] = useState<NexusRoute>('/comunidade');
+  const [generalNotifLabel, setGeneralNotifLabel] = useState('');
+  const [sendingGeneralNotif, setSendingGeneralNotif] = useState(false);
 
   const [bannerMessage, setBannerMessage] = useState<{
     type: 'success' | 'error';
@@ -168,8 +201,9 @@ export function AdminPanel({
         }
       }
 
-      const [usersSnap, logsSnap, chatSnap, officialSnap] = await Promise.all([
-        getDocs(query(collection(db, 'users'), limit(80))),
+      const [usersSnap, vipSnap, logsSnap, chatSnap, officialSnap] = await Promise.all([
+        getDocs(query(collection(db, 'users'), limit(100))),
+        getDocs(query(collection(db, 'vipAccess'), limit(120))),
         getDocs(
           query(collection(db, 'syncLogs'), orderBy('createdAt', 'desc'), limit(30))
         ),
@@ -184,6 +218,35 @@ export function AdminPanel({
       const loadedUsers: UserProfile[] = [];
       usersSnap.forEach((d) => loadedUsers.push(d.data() as UserProfile));
       setUsersList(loadedUsers);
+
+      const nextVipMap: Record<string, VipAccessRecord> = {};
+      vipSnap.forEach((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        const areaList = Array.isArray(raw.areas)
+          ? raw.areas
+              .map((a) => normalizeCentralArea(a))
+              .filter((a): a is CentralAreaKey => a !== null)
+          : [];
+        nextVipMap[d.id] = {
+          uid: String(raw.uid || d.id),
+          active: Boolean(raw.active),
+          allAreas: Boolean(raw.allAreas),
+          areas: areaList,
+          grantedBy: String(raw.grantedBy || ''),
+          note: raw.note ? String(raw.note) : undefined,
+          expiresAt:
+            typeof raw.expiresAt === 'string' && raw.expiresAt.trim()
+              ? raw.expiresAt.trim()
+              : null,
+          grantedAtMs:
+            raw.createdAt &&
+            typeof raw.createdAt === 'object' &&
+            'toMillis' in raw.createdAt
+              ? (raw.createdAt as { toMillis: () => number }).toMillis()
+              : undefined,
+        };
+      });
+      setVipMap(nextVipMap);
 
       const loadedLogs: SyncLogItem[] = [];
       logsSnap.forEach((d) => {
@@ -634,6 +697,135 @@ export function AdminPanel({
     }
   };
 
+  const openVipEditor = (target: UserProfile) => {
+    const existing = vipMap[target.uid];
+    setEditingVipUser(target);
+    if (existing) {
+      setVipFormActive(existing.active);
+      setVipFormAllAreas(existing.allAreas);
+      setVipFormAreas(
+        existing.areas.length > 0
+          ? existing.areas
+          : ['treinamento', 'nutricao', 'marketing']
+      );
+      setVipFormExpiresDate(existing.expiresAt ? existing.expiresAt.slice(0, 10) : '');
+      setVipFormNote(existing.note || '');
+    } else {
+      setVipFormActive(true);
+      setVipFormAllAreas(true);
+      setVipFormAreas(['treinamento', 'nutricao', 'marketing']);
+      setVipFormExpiresDate('');
+      setVipFormNote('');
+    }
+  };
+
+  const handleToggleVipFormArea = (area: CentralAreaKey) => {
+    setVipFormAreas((prev) =>
+      prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area]
+    );
+  };
+
+  const handleSaveVipAccess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingVipUser) return;
+    setSavingVip(true);
+    setBannerMessage(null);
+
+    try {
+      const targetUid = editingVipUser.uid;
+      const areasPayload: CentralAreaKey[] = vipFormAllAreas
+        ? ['treinamento', 'nutricao', 'marketing']
+        : vipFormAreas;
+      if (vipFormActive && !vipFormAllAreas && areasPayload.length === 0) {
+        setBannerMessage({
+          type: 'error',
+          text: 'Selecione ao menos uma categoria ou marque todas as áreas para o VIP.',
+        });
+        setSavingVip(false);
+        return;
+      }
+
+      const expiresIso = vipFormExpiresDate.trim()
+        ? `${vipFormExpiresDate.trim()}T23:59:59.000Z`
+        : null;
+      const cleanNote = vipFormNote.trim().slice(0, 240);
+      const existing = vipMap[targetUid];
+
+      const vipRef = doc(db, 'vipAccess', targetUid);
+      if (existing) {
+        const updatePayload: Record<string, unknown> = {
+          uid: targetUid,
+          active: vipFormActive,
+          allAreas: vipFormAllAreas,
+          areas: areasPayload,
+          grantedBy: (user?.email || user?.uid || 'admin').slice(0, 254),
+          expiresAt: expiresIso,
+          updatedAt: serverTimestamp(),
+        };
+        if (cleanNote) updatePayload.note = cleanNote;
+        await updateDoc(vipRef, updatePayload);
+      } else {
+        const createPayload: Record<string, unknown> = {
+          uid: targetUid,
+          active: vipFormActive,
+          allAreas: vipFormAllAreas,
+          areas: areasPayload,
+          grantedBy: (user?.email || user?.uid || 'admin').slice(0, 254),
+          expiresAt: expiresIso,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (cleanNote) createPayload.note = cleanNote;
+        await setDoc(vipRef, createPayload);
+      }
+
+      const token = await getIdToken();
+      if (token) {
+        await fetch('/api/admin/vip', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            uid: targetUid,
+            active: vipFormActive,
+            allAreas: vipFormAllAreas,
+            areas: areasPayload,
+            expiresAt: expiresIso,
+            note: cleanNote || null,
+          }),
+        }).catch(() => null);
+      }
+
+      await recordSyncLog(
+        'admin',
+        'success',
+        vipFormActive
+          ? `Acesso VIP atualizado para ${editingVipUser.displayName}.`
+          : `Acesso VIP revogado para ${editingVipUser.displayName}.`,
+        1
+      );
+
+      setBannerMessage({
+        type: 'success',
+        text: vipFormActive
+          ? `Acesso VIP configurado para ${editingVipUser.displayName}.`
+          : `Acesso VIP desativado para ${editingVipUser.displayName}.`,
+      });
+      setEditingVipUser(null);
+      await loadAdminResources();
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.WRITE,
+        `vipAccess/${editingVipUser.uid}`
+      );
+    } finally {
+      setSavingVip(false);
+    }
+  };
+
   const handleDeleteChatMsg = async (msgId: string) => {
     try {
       await deleteDoc(doc(db, 'chatMessages', msgId));
@@ -675,6 +867,62 @@ export function AdminPanel({
     }
   };
 
+  const handlePublishGeneralNotification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBannerMessage(null);
+    if (generalNotifTitle.trim().length < 2 || generalNotifMessage.trim().length < 4) {
+      setBannerMessage({
+        type: 'error',
+        text: 'Informe título e mensagem válidos para a notificação geral.',
+      });
+      return;
+    }
+
+    setSendingGeneralNotif(true);
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error('Sessão expirada.');
+      const resp = await fetch('/api/notifications', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          scope: 'general',
+          title: generalNotifTitle.trim(),
+          message: generalNotifMessage.trim(),
+          linkRoute: generalNotifRoute,
+          linkLabel: generalNotifLabel.trim() || 'Ver na Plataforma',
+          senderName: resolveSafeFullName(
+            profile?.displayName || user?.displayName,
+            'Administração NEXUSFIT',
+            user?.email
+          ),
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { error?: string };
+      if (!resp.ok) {
+        throw new Error(data.error || 'Erro ao enviar notificação geral.');
+      }
+      setGeneralNotifTitle('');
+      setGeneralNotifMessage('');
+      setGeneralNotifLabel('');
+      emitNotificationsUpdated();
+      setBannerMessage({
+        type: 'success',
+        text: 'Notificação geral publicada para todos os usuários da plataforma.',
+      });
+    } catch (err) {
+      setBannerMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao enviar notificação geral.',
+      });
+    } finally {
+      setSendingGeneralNotif(false);
+    }
+  };
+
   const tabs: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: 'Visão Geral & Logs', icon: Activity },
     { id: 'official', label: 'Canal Oficial', icon: Megaphone },
@@ -682,6 +930,7 @@ export function AdminPanel({
     { id: 'categories', label: 'Categorias & IA', icon: Sparkles },
     { id: 'news', label: 'NEXUS NEWS', icon: Newspaper },
     { id: 'chat', label: 'Moderação Chat', icon: MessageSquare },
+    { id: 'notifications', label: 'Notificações & Acessos', icon: Bell },
     { id: 'users', label: 'Usuários & Permissões', icon: Users },
   ];
 
@@ -1240,60 +1489,320 @@ export function AdminPanel({
         </div>
       )}
 
+      {/* TAB: Notificações Gerais & Acessos por Categoria */}
+      {activeTab === 'notifications' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={(e) => void handlePublishGeneralNotification(e)}
+            className="nexus-glass rounded-xl p-6 space-y-4"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Bell className="h-4 w-4 text-sky-400" aria-hidden="true" />
+                <h2 className="text-base font-semibold uppercase tracking-wide text-white">
+                  Notificação Geral da Plataforma
+                </h2>
+              </div>
+              <p className="text-xs text-slate-400">
+                Comunicados, avisos e novidades publicados aqui chegam para todos os usuários cadastrados (comuns, manuais e VIPs).
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300">
+                  Título do comunicado *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={140}
+                  value={generalNotifTitle}
+                  onChange={(e) => setGeneralNotifTitle(e.target.value)}
+                  placeholder="Ex: Novidade na Central Fitness NEXUSFIT"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300">
+                  Página de destino (opcional)
+                </label>
+                <select
+                  value={generalNotifRoute}
+                  onChange={(e) => setGeneralNotifRoute(e.target.value as NexusRoute)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-white focus:border-sky-400 focus:outline-none"
+                >
+                  <option value="/comunidade">Comunidade</option>
+                  <option value="/central-fitness">Central Fitness</option>
+                  <option value="/nexus-news">NEXUS NEWS</option>
+                  <option value="/videos">Vídeos</option>
+                  <option value="/perfil">Painel do Usuário</option>
+                  <option value="/">Página Inicial</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-300">
+                Mensagem *
+              </label>
+              <textarea
+                rows={3}
+                required
+                minLength={4}
+                maxLength={2000}
+                value={generalNotifMessage}
+                onChange={(e) => setGeneralNotifMessage(e.target.value)}
+                placeholder="Escreva o aviso geral que aparecerá no sino e na Central de Notificações..."
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white focus:border-sky-400 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div className="space-y-1.5 w-full sm:w-72">
+                <label className="block text-xs font-semibold text-slate-300">
+                  Texto do botão (opcional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={generalNotifLabel}
+                  onChange={(e) => setGeneralNotifLabel(e.target.value)}
+                  placeholder="Ex: Ver novidade"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={sendingGeneralNotif}
+                className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+              >
+                <Send className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {sendingGeneralNotif ? 'Publicando...' : 'Enviar para Todos os Usuários'}
+                </span>
+              </button>
+            </div>
+          </form>
+
+          <CategoryAccessManager area="treinamento" allowAreaSwitch={true} />
+        </div>
+      )}
+
       {/* TAB 6: Users & Permissions */}
       {activeTab === 'users' && (
-        <div className="nexus-glass rounded-xl p-6 space-y-4">
-          <h2 className="text-base font-semibold text-white">
-            Usuários Cadastrados e Permissões ({usersList.length})
-          </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[580px] text-left text-xs">
-              <thead className="border-b border-slate-800 text-slate-400">
-                <tr>
-                  <th className="py-2.5 pr-4">Nome</th>
-                  <th className="py-2.5 pr-4">E-mail</th>
-                  <th className="py-2.5 pr-4">Função</th>
-                  <th className="py-2.5 pr-4">Status</th>
-                  <th className="py-2.5 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {usersList.map((u) => (
-                  <tr key={u.uid} className="hover:bg-slate-900/40">
-                    <td className="py-3 pr-4 font-medium text-white">{u.displayName}</td>
-                    <td className="py-3 pr-4 text-slate-300">{u.email}</td>
-                    <td className="py-3 pr-4 font-semibold uppercase text-sky-400">
-                      {u.role}
-                    </td>
-                    <td className="py-3 pr-4">
-                      <span className={u.banned ? 'text-red-400' : 'text-emerald-400'}>
-                        {u.banned ? 'Suspenso' : 'Ativo'}
-                      </span>
-                    </td>
-                    <td className="py-3 text-right space-x-2 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleUserAdmin(u)}
-                        className="rounded-md border border-slate-700 px-2.5 py-1 text-slate-200 hover:border-sky-400"
-                      >
-                        {u.role === 'admin' ? 'Remover Admin' : 'Tornar Admin'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleUserBan(u)}
-                        className={`rounded-md border px-2.5 py-1 ${
-                          u.banned
-                            ? 'border-emerald-500/40 text-emerald-300'
-                            : 'border-red-500/40 text-red-300'
-                        }`}
-                      >
-                        {u.banned ? 'Reativar' : 'Suspender'}
-                      </button>
-                    </td>
+        <div className="space-y-5">
+          {editingVipUser && (
+            <form
+              onSubmit={(e) => void handleSaveVipAccess(e)}
+              className="nexus-glass rounded-xl border border-amber-400/35 p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                    <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Gerenciar Acesso VIP</span>
+                  </p>
+                  <h3 className="text-base font-bold text-white mt-0.5">
+                    {editingVipUser.displayName} ({editingVipUser.email})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingVipUser(null)}
+                  aria-label="Fechar painel VIP"
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="flex items-center gap-2.5 rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-xs font-medium text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={vipFormActive}
+                    onChange={(e) => setVipFormActive(e.target.checked)}
+                    className="h-4 w-4 accent-amber-400"
+                  />
+                  <span>VIP Ativo para este usuário</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-xs font-medium text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={vipFormAllAreas}
+                    onChange={(e) => setVipFormAllAreas(e.target.checked)}
+                    className="h-4 w-4 accent-sky-400"
+                  />
+                  <span>Liberar todas as categorias (Central Fitness)</span>
+                </label>
+              </div>
+
+              {!vipFormAllAreas && (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-slate-300">
+                    Categorias liberadas pelo VIP:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {(['treinamento', 'nutricao', 'marketing'] as CentralAreaKey[]).map(
+                      (area) => {
+                        const checked = vipFormAreas.includes(area);
+                        return (
+                          <button
+                            key={area}
+                            type="button"
+                            onClick={() => handleToggleVipFormArea(area)}
+                            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                              checked
+                                ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                                : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {CENTRAL_AREA_LABELS[area]}
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="vip-expires-date"
+                    className="block text-xs font-medium text-slate-300"
+                  >
+                    Data de expiração (opcional — deixe em branco para sem vencimento)
+                  </label>
+                  <input
+                    id="vip-expires-date"
+                    type="date"
+                    value={vipFormExpiresDate}
+                    onChange={(e) => setVipFormExpiresDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="vip-admin-note"
+                    className="block text-xs font-medium text-slate-300"
+                  >
+                    Observação interna (opcional)
+                  </label>
+                  <input
+                    id="vip-admin-note"
+                    type="text"
+                    maxLength={240}
+                    value={vipFormNote}
+                    onChange={(e) => setVipFormNote(e.target.value)}
+                    placeholder="Ex: Parceria anual / Mentor convidado"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="submit"
+                  disabled={savingVip}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-60"
+                >
+                  <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{savingVip ? 'Salvando VIP...' : 'Salvar Configuração VIP'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingVipUser(null)}
+                  className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300 hover:text-white"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="nexus-glass rounded-xl p-6 space-y-4">
+            <h2 className="text-base font-semibold text-white">
+              Usuários Cadastrados, VIP e Permissões ({usersList.length})
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[700px] text-left text-xs">
+                <thead className="border-b border-slate-800 text-slate-400">
+                  <tr>
+                    <th className="py-2.5 pr-4">Nome</th>
+                    <th className="py-2.5 pr-4">E-mail</th>
+                    <th className="py-2.5 pr-4">Função</th>
+                    <th className="py-2.5 pr-4">VIP</th>
+                    <th className="py-2.5 pr-4">Status</th>
+                    <th className="py-2.5 text-right">Ações</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {usersList.map((u) => {
+                    const vipEval = evaluateVipStatus(vipMap[u.uid]);
+                    return (
+                      <tr key={u.uid} className="hover:bg-slate-900/40">
+                        <td className="py-3 pr-4 font-medium text-white">{u.displayName}</td>
+                        <td className="py-3 pr-4 text-slate-300">{u.email}</td>
+                        <td className="py-3 pr-4 font-semibold uppercase text-sky-400">
+                          {u.role}
+                        </td>
+                        <td className="py-3 pr-4">
+                          {vipEval.isVip ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-amber-400/45 bg-amber-400/12 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-200">
+                              <Crown className="h-2.5 w-2.5 text-amber-300" aria-hidden="true" />
+                              VIP
+                            </span>
+                          ) : vipEval.status === 'Expirado' ? (
+                            <span className="text-[11px] font-semibold text-rose-300">
+                              VIP Expirado
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 pr-4">
+                          <span className={u.banned ? 'text-red-400' : 'text-emerald-400'}>
+                            {u.banned ? 'Suspenso' : 'Ativo'}
+                          </span>
+                        </td>
+                        <td className="py-3 text-right space-x-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openVipEditor(u)}
+                            className="rounded-md border border-amber-400/35 bg-amber-400/10 px-2.5 py-1 text-amber-200 hover:border-amber-300"
+                          >
+                            Gerenciar VIP
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleUserAdmin(u)}
+                            className="rounded-md border border-slate-700 px-2.5 py-1 text-slate-200 hover:border-sky-400"
+                          >
+                            {u.role === 'admin' ? 'Remover Admin' : 'Tornar Admin'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleUserBan(u)}
+                            className={`rounded-md border px-2.5 py-1 ${
+                              u.banned
+                                ? 'border-emerald-500/40 text-emerald-300'
+                                : 'border-red-500/40 text-red-300'
+                            }`}
+                          >
+                            {u.banned ? 'Reativar' : 'Suspender'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

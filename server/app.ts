@@ -25,11 +25,14 @@ import {
   getStorageDiagnostics,
   readEvolutionPhoto,
   readLocalCommunityMedia,
+  readLocalProfileAvatar,
   uploadEvolutionPhoto,
   uploadOfficialPostImages,
+  uploadProfileAvatar,
 } from './storage.ts';
 import { getDailyBibleVerse } from './votd.ts';
 import { registerPaymentRoutes } from './payments.ts';
+import { registerNotificationAndAccessRoutes } from './notificationsAccess.ts';
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -92,6 +95,7 @@ interface FirebaseIdTokenClaims {
   uid: string;
   email: string;
   email_verified: boolean;
+  name?: string;
 }
 
 let jwksCache: { keys: Record<string, unknown>[]; fetchedAt: number } | null = null;
@@ -140,6 +144,7 @@ async function verifyFirebaseIdToken(token: string): Promise<FirebaseIdTokenClai
     uid: sub,
     email: typeof payload.email === 'string' ? payload.email : '',
     email_verified: payload.email_verified === true,
+    name: typeof payload.name === 'string' ? payload.name.trim() : undefined,
   };
 }
 
@@ -149,9 +154,16 @@ export interface AuthedRequest extends Request {
     email: string;
     token?: string;
   };
+  signedInUser?: {
+    uid: string;
+    email: string;
+    emailVerified: boolean;
+    token: string;
+  };
   verifiedUser?: {
     uid: string;
     email: string;
+    name?: string;
     token: string;
     isAdmin: boolean;
     leadArea: 'treinamento' | 'nutricao' | 'marketing' | null;
@@ -234,6 +246,35 @@ async function getCallerStaffArea(
   }
 }
 
+export async function requireSignedInUser(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!fbConfig) {
+    res.status(503).json({ error: 'Firebase não configurado no servidor.' });
+    return;
+  }
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    res.status(401).json({ error: 'Token de autenticação ausente.' });
+    return;
+  }
+  try {
+    const decoded = await verifyFirebaseIdToken(token);
+    req.signedInUser = {
+      uid: decoded.uid,
+      email: decoded.email.trim().toLowerCase(),
+      emailVerified: decoded.email_verified,
+      token,
+    };
+    next();
+  } catch (err) {
+    console.error(
+      'verifyIdToken rejeitou o token:',
+      err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+    );
+    res.status(401).json({ error: 'Sessão inválida ou expirada.' });
+  }
+}
+
 export async function requireVerifiedUser(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!fbConfig) {
     res.status(503).json({ error: 'Firebase não configurado no servidor.' });
@@ -270,6 +311,7 @@ export async function requireVerifiedUser(req: AuthedRequest, res: Response, nex
     req.verifiedUser = {
       uid: decoded.uid,
       email: cleanEmail,
+      name: decoded.name || undefined,
       token,
       isAdmin,
       leadArea,
@@ -447,6 +489,21 @@ export function createApiRouter(): express.Router {
     );
     if (!media) {
       res.status(404).json({ error: 'Imagem não encontrada.' });
+      return;
+    }
+    res.setHeader('Content-Type', media.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(media.buffer);
+  });
+
+  router.get('/profile-avatars/:uid/:fileName', async (req, res) => {
+    const media = await readLocalProfileAvatar(
+      String(req.params.uid || ''),
+      String(req.params.fileName || '')
+    );
+    if (!media) {
+      res.status(404).json({ error: 'Foto de perfil não encontrada.' });
       return;
     }
     res.setHeader('Content-Type', media.mimeType);
@@ -807,11 +864,58 @@ export function createApiRouter(): express.Router {
     }
   );
 
-  // --- Pagamentos: produtos, checkout e painéis por área (server/payments.ts) ---
+  const uploadAvatarSchema = z.object({
+    fileName: z.string().min(1).max(160),
+    base64Data: z.string().min(16).max(8_000_000),
+  });
+
+  router.post(
+    '/profile/avatar',
+    requireSignedInUser,
+    async (req: AuthedRequest, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const actor = req.signedInUser;
+      if (!actor) {
+        res.status(401).json({ error: 'Sessão não autenticada.' });
+        return;
+      }
+      const parsed = uploadAvatarSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error:
+            'Arquivo inválido para foto de perfil. Envie JPEG, PNG, WebP ou GIF de até 5 MB.',
+        });
+        return;
+      }
+      try {
+        const result = await uploadProfileAvatar(actor.uid, parsed.data);
+        res.json({ ok: true, ...result });
+      } catch (err) {
+        res.status(400).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Erro ao salvar foto de perfil.',
+        });
+      }
+    }
+  );
+
+  // --- Pagamentos: produtos, checkout, perfil do usuário e VIP (server/payments.ts) ---
   registerPaymentRoutes(router, {
+    requireSignedInUser,
     requireVerifiedUser,
     requireAdmin,
     firebaseProjectId: fbConfig?.projectId,
+    firestoreDatabaseId: fbConfig?.firestoreDatabaseId || '(default)',
+  });
+
+  // --- Notificações, membros por categoria e acessos manuais (server/notificationsAccess.ts) ---
+  registerNotificationAndAccessRoutes(router, {
+    requireSignedInUser,
+    requireVerifiedUser,
+    firebaseProjectId: fbConfig?.projectId,
+    firestoreDatabaseId: fbConfig?.firestoreDatabaseId || '(default)',
   });
 
   return router;

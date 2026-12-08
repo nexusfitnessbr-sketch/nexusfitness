@@ -20,6 +20,7 @@ import {
 import {
   doc,
   getDoc,
+  onSnapshot,
   serverTimestamp,
   updateDoc,
   writeBatch,
@@ -32,9 +33,11 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
-import type { CentralAreaKey, UserProfile } from '../types/nexus';
+import type { CentralAreaKey, UserProfile, VipAccessRecord } from '../types/nexus';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
+  evaluateVipStatus,
+  normalizeCentralArea,
   resolveCentralLeadAreaFromStaff,
   resolveUserCentralLeadArea,
 } from '../utils/nexusLogic';
@@ -46,6 +49,8 @@ interface AuthContextValue {
   isAdmin: boolean;
   isVerified: boolean;
   isBanned: boolean;
+  isVip: boolean;
+  vipAccess: VipAccessRecord | null;
   centralLeadArea: CentralAreaKey | null;
   meetAccessToken: string | null;
   meetAccountEmail: string | null;
@@ -59,6 +64,7 @@ interface AuthContextValue {
   sendPasswordReset: (email: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   refreshAuthUser: () => Promise<void>;
+  updateProfileAvatar: (photoUrl: string) => Promise<void>;
   logout: () => Promise<void>;
   getIdToken: () => Promise<string | null>;
 }
@@ -110,6 +116,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [vipAccess, setVipAccess] = useState<VipAccessRecord | null>(null);
+  const [orderVipActive, setOrderVipActive] = useState(false);
   const [staffLeadArea, setStaffLeadArea] = useState<CentralAreaKey | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [meetAccessToken, setMeetAccessToken] = useState<string | null>(
@@ -118,6 +126,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [meetAccountEmail, setMeetAccountEmail] = useState<string | null>(
     () => inMemoryMeetEmail
   );
+
+  const syncUserToSupabase = async (
+    firebaseUser: User,
+    overrides?: { displayName?: string; photoURL?: string | null }
+  ) => {
+    try {
+      const token = await firebaseUser.getIdToken();
+      if (!token) return;
+      await fetch('/api/users/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          displayName:
+            overrides?.displayName ||
+            firebaseUser.displayName ||
+            firebaseUser.email?.split('@')[0] ||
+            'Membro NEXUSFIT',
+          photoURL:
+            overrides?.photoURL !== undefined
+              ? overrides.photoURL
+              : firebaseUser.photoURL || null,
+        }),
+      });
+    } catch {
+      // Sincronização auxiliar não bloqueia o fluxo de login.
+    }
+  };
 
   const syncUserDocuments = async (firebaseUser: User) => {
     const uid = firebaseUser.uid;
@@ -221,6 +259,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         banned: false,
       });
       setIsAdmin(adminFlag);
+      void syncUserToSupabase(firebaseUser, { displayName, photoURL: photoURL || null });
       return;
     }
 
@@ -235,6 +274,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       banned: Boolean(data.banned),
     });
     setIsAdmin(effectiveAdmin);
+    void syncUserToSupabase(firebaseUser, {
+      displayName: data.displayName || displayName,
+      photoURL: data.photoURL || photoURL || null,
+    });
   };
 
   useEffect(() => {
@@ -250,6 +293,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setMeetAccountEmail(null);
         setProfile(null);
         setIsAdmin(false);
+        setVipAccess(null);
+        setOrderVipActive(false);
         setStaffLeadArea(null);
         setAuthReady(true);
         return;
@@ -264,6 +309,101 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid) {
+      setVipAccess(null);
+      return;
+    }
+
+    const vipRef = doc(db, 'vipAccess', uid);
+    const unsubscribe = onSnapshot(
+      vipRef,
+      (snap) => {
+        if (!snap.exists()) {
+          setVipAccess(null);
+          return;
+        }
+        const data = snap.data() as Record<string, unknown>;
+        const areasRaw = Array.isArray(data.areas) ? data.areas : [];
+        const areas = areasRaw
+          .map((a) => normalizeCentralArea(a))
+          .filter((a): a is CentralAreaKey => a !== null);
+
+        setVipAccess({
+          uid: String(data.uid || uid),
+          active: Boolean(data.active),
+          allAreas: Boolean(data.allAreas),
+          areas,
+          grantedBy: String(data.grantedBy || ''),
+          note: data.note ? String(data.note) : undefined,
+          expiresAt:
+            typeof data.expiresAt === 'string' && data.expiresAt.trim()
+              ? data.expiresAt.trim()
+              : null,
+          grantedAtMs:
+            data.createdAt &&
+            typeof data.createdAt === 'object' &&
+            'toMillis' in data.createdAt
+              ? (data.createdAt as { toMillis: () => number }).toMillis()
+              : undefined,
+          updatedAtMs:
+            data.updatedAt &&
+            typeof data.updatedAt === 'object' &&
+            'toMillis' in data.updatedAt
+              ? (data.updatedAt as { toMillis: () => number }).toMillis()
+              : undefined,
+        });
+      },
+      () => {
+        setVipAccess(null);
+      }
+    );
+
+    return unsubscribe;
+  }, [user?.uid]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const uid = user?.uid;
+    const verified = Boolean(user?.emailVerified);
+    if (!uid || !verified || !auth.currentUser) {
+      setOrderVipActive(false);
+      return;
+    }
+
+    const checkOrderVip = async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        if (!token || cancelled) return;
+        const resp = await fetch('/api/orders/mine', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!resp.ok || cancelled) return;
+        const data = (await resp.json()) as { isVip?: unknown };
+        if (!cancelled) {
+          setOrderVipActive(Boolean(data.isVip));
+        }
+      } catch {
+        // Silencioso se o backend estiver temporariamente inacessível
+      }
+    };
+
+    void checkOrderVip();
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkOrderVip();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [user?.uid, user?.emailVerified]);
 
   const connectGoogleMeetAccount = async (
     expectedLeadEmail?: string
@@ -397,11 +537,72 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // Atualiza SOMENTE a foto de perfil (os demais dados permanecem protegidos)
+  const updateProfileAvatar = async (photoUrl: string) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      throw new Error('Faça login para atualizar sua foto de perfil.');
+    }
+    const cleanPhotoUrl = photoUrl.trim().slice(0, 500);
+    if (!cleanPhotoUrl) {
+      throw new Error('URL da foto de perfil inválida.');
+    }
+
+    await updateProfile(currentUser, { photoURL: cleanPhotoUrl });
+
+    const uid = currentUser.uid;
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', uid), {
+      photoURL: cleanPhotoUrl,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'publicProfiles', uid), {
+      photoURL: cleanPhotoUrl,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+
+    if (currentUser.emailVerified) {
+      try {
+        const memRef = doc(db, 'centralMemberships', uid);
+        const memSnap = await getDoc(memRef);
+        if (memSnap.exists()) {
+          await updateDoc(memRef, {
+            photoURL: cleanPhotoUrl,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Atualização de foto em centralMemberships é secundária
+      }
+    }
+
+    setUser({ ...currentUser } as User);
+    setProfile((prev) =>
+      prev
+        ? { ...prev, photoURL: cleanPhotoUrl }
+        : {
+            uid,
+            email: (currentUser.email || '').trim().toLowerCase(),
+            displayName: (currentUser.displayName || 'Membro NEXUSFIT').slice(0, 60),
+            photoURL: cleanPhotoUrl,
+            role: isAdmin ? 'admin' : 'member',
+            banned: false,
+          }
+    );
+    void syncUserToSupabase(currentUser, {
+      displayName: profile?.displayName || currentUser.displayName || undefined,
+      photoURL: cleanPhotoUrl,
+    });
+  };
+
   const logout = async () => {
     inMemoryMeetToken = null;
     inMemoryMeetEmail = null;
     setMeetAccessToken(null);
     setMeetAccountEmail(null);
+    setVipAccess(null);
+    setOrderVipActive(false);
     await signOut(auth);
   };
 
@@ -416,6 +617,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     staffLeadArea ??
     resolveUserCentralLeadArea(user?.email, Boolean(user?.emailVerified));
 
+  const vipEvaluation = evaluateVipStatus(vipAccess);
+
   const value: AuthContextValue = {
     user,
     profile,
@@ -423,6 +626,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isAdmin,
     isVerified: Boolean(user?.emailVerified),
     isBanned: Boolean(profile?.banned),
+    isVip: vipEvaluation.isVip || orderVipActive,
+    vipAccess,
     centralLeadArea,
     meetAccessToken,
     meetAccountEmail,
@@ -434,6 +639,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     sendPasswordReset,
     resendVerificationEmail,
     refreshAuthUser,
+    updateProfileAvatar,
     logout,
     getIdToken,
   };
